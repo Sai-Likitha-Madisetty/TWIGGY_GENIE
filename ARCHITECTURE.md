@@ -34,6 +34,8 @@ Genie follows an ask-vs-act rule: it asks one clarifying question when a require
 
 One real evaluation-check failure and fix (from a focused interaction regression test, not the 40-intent corpus): the phrase “less spicy” initially matched the general `spicy` filter and could return dishes at the same or higher heat. The swap query was changed to require a spice level strictly below the cart item's level; the focused test and 40-intent evaluator then passed.
 
+Live deployment hardening: MCP transport security rejected requests from an unlisted deployment host/origin. The Render host is explicitly allowed, and browser origins are sourced from the comma-separated `FRONTEND_ORIGINS` setting (`Settings.cors_origins`) and passed into `TransportSecuritySettings.allowed_origins` by `mcp_allowed_origins`. The configured-origin behavior is covered by `test_mcp_allowed_origins_include_configured_frontends`.
+
 ## Security boundaries and demo limitations
 
 - Passwords are Argon2-hashed. JWT signing requires a long, deployment-specific `JWT_SECRET` in production.

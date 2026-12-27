@@ -396,7 +396,7 @@ Twiggy Genie was validated through automated backend tests, deterministic intent
 | Constraint checks passed | **116 / 116** |
 | Checked constraint violations | **0** |
 | Average MCP tool calls per case | 2.20 |
-| Mean end-to-end latency | 675.00 ms |
+| Mean end-to-end latency | 355.49 ms |
 | Estimated hosted AI/API cost | $0.00 |
 | Hosted provider enabled | No |
 
@@ -420,6 +420,6 @@ Twiggy Genie was validated through automated backend tests, deterministic intent
 - The 40 intent cases exercise discovery, cart operations, and order previews.
 - The evaluator does not execute `place_order` because the supplied intents do not contain explicit post-preview confirmation.
 - Checkout rejection, adversarial scenarios, and confirmation security are covered separately by automated tests.
-- The reported 675.00 ms latency is a local in-memory TestClient measurement, not a hosted production latency benchmark.
+- The reported 355.49 ms latency is a local in-memory TestClient measurement, not a hosted production latency benchmark.
 - Hosted LLM calls were disabled during the reported evaluation.
 

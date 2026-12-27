@@ -97,29 +97,33 @@ export default function DashboardPage() {
           suggested_item_ids: result.suggested_item_ids,
         },
       ].slice(-12));
-      let restaurants = await runTool<{ id: string }[]>("search_restaurants", {
-        city: profile.city || "",
-        open_only: true,
-      });
-      if (!restaurants.length && profile.city) {
-        restaurants = await runTool<{ id: string }[]>("search_restaurants", {
-          city: "",
+      if (result.suggestions.length > 0) {
+        let restaurants = await runTool<{ id: string }[]>("search_restaurants", {
+          city: profile.city || "",
           open_only: true,
         });
-        if (restaurants.length && !result.reply.toLocaleLowerCase().includes("searched all supported cities")) {
-          setReply((current) => `${current}\n\nNo open restaurants were returned for ${profile.city}; I searched all supported cities instead. Your saved dietary, allergen, and budget filters remain active.`);
+        if (!restaurants.length && profile.city) {
+          restaurants = await runTool<{ id: string }[]>("search_restaurants", {
+            city: "",
+            open_only: true,
+          });
+          if (restaurants.length && !result.reply.toLocaleLowerCase().includes("searched all supported cities")) {
+            setReply((current) => `${current}\n\nNo open restaurants were returned for ${profile.city}; I searched all supported cities instead. Your saved dietary, allergen, and budget filters remain active.`);
+          }
+        }
+        const restaurantIds = [...new Set(result.suggestions.slice(0, 3).map((item) => item.restaurant_id))];
+        for (const restaurantId of restaurantIds) {
+          const menu = await runTool<MenuItem[]>("get_menu", { restaurant_id: restaurantId });
+          const suggestionIds = result.suggestions.filter((item) => item.restaurant_id === restaurantId).map((item) => item.id);
+          const available = new Set(menu.map((item) => item.id));
+          if (suggestionIds.some((id) => !available.has(id))) {
+            setError("A suggested dish was no longer on its restaurant menu. Please search again.");
+          }
+        }
+        if (!restaurants.length) {
+          setError("The MCP search returned no open restaurants in the supported dataset cities.");
         }
       }
-      const restaurantIds = [...new Set(result.suggestions.slice(0, 3).map((item) => item.restaurant_id))];
-      for (const restaurantId of restaurantIds) {
-        const menu = await runTool<MenuItem[]>("get_menu", { restaurant_id: restaurantId });
-        const suggestionIds = result.suggestions.filter((item) => item.restaurant_id === restaurantId).map((item) => item.id);
-        const available = new Set(menu.map((item) => item.id));
-        if (suggestionIds.some((id) => !available.has(id))) {
-          setError("A suggested dish was no longer on its restaurant menu. Please search again.");
-        }
-      }
-      if (!restaurants.length) setError("The MCP search returned no open restaurants in the supported dataset cities.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not reach Genie.");
     } finally {
