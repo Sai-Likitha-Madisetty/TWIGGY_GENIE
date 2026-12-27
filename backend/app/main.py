@@ -4,6 +4,7 @@ import re
 import json
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,6 +23,13 @@ from app.guardrails import input_guardrail, safe_assistant_prompt
 from app.models import CartItem, MenuItem, Order, Restaurant, User
 from app.mcp_server import mcp as mcp_instance
 from app.mcp_server import mcp_http_app
+from app.order_validation import (
+    allergen_compatibility_error,
+    canonical_allergen,
+    combine_diet_preferences,
+    diet_compatibility_error,
+    restaurant_is_open_now,
+)
 from app.recommendations import estimated_delivery_minutes
 from app.schemas import (
     AuthOut,
@@ -54,7 +62,9 @@ from app.services import (
     order_query,
     place_order_from_confirmation,
     preview_order,
+    remove_cart_item,
     reconfirm_order,
+    update_cart_item as update_cart_item_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -101,7 +111,7 @@ def menu_output(item: MenuItem) -> dict:
         "allergens": [tag for tag in item.allergens.split(",") if tag],
         "prep_minutes": item.prep_minutes,
         "rating": item.rating,
-        "available": item.available and restaurant.is_open,
+        "available": item.available and restaurant_is_open_now(restaurant),
     }
 
 
@@ -250,6 +260,7 @@ def menu(
     cuisine: str | None = Query(default=None, max_length=80),
     vegetarian: bool = False,
     jain: bool = False,
+    diet: Literal["veg", "jain", "eggetarian", "nonveg"] | None = None,
     dedupe_variants: bool = False,
     open_only: bool = True,
     city: str | None = Query(default=None, max_length=80),
@@ -259,18 +270,26 @@ def menu(
     max_price: float | None = Query(default=None, ge=0),
     max_prep_minutes: int | None = Query(default=None, ge=1, le=240),
     spice_min: int | None = Query(default=None, ge=1, le=5),
+    max_delivery_minutes: int | None = Query(default=None, ge=1, le=360),
+    delivery_lat: float | None = Query(default=None, ge=-90, le=90),
+    delivery_lng: float | None = Query(default=None, ge=-180, le=180),
     limit: int = Query(default=32, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
+    if (delivery_lat is None) != (delivery_lng is None):
+        raise HTTPException(status_code=422, detail="Provide both delivery_lat and delivery_lng")
+    if max_delivery_minutes is not None and delivery_lat is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Delivery ETA filtering requires delivery_lat and delivery_lng",
+        )
     query = (
         select(MenuItem)
         .join(MenuItem.restaurant)
         .options(joinedload(MenuItem.restaurant))
         .where(MenuItem.available.is_(True))
     )
-    if open_only:
-        query = query.where(Restaurant.is_open.is_(True))
     if q and q.strip():
         term = f"%{q.strip()}%"
         query = query.where(or_(
@@ -286,7 +305,13 @@ def menu(
     if vegetarian:
         query = query.where(MenuItem.veg_type == "veg")
     if jain:
-        query = query.where(MenuItem.jain_friendly.is_(True))
+        query = query.where(MenuItem.veg_type == "veg", MenuItem.jain_friendly.is_(True))
+    if diet == "veg":
+        query = query.where(MenuItem.veg_type == "veg")
+    elif diet == "jain":
+        query = query.where(MenuItem.veg_type == "veg", MenuItem.jain_friendly.is_(True))
+    elif diet == "eggetarian":
+        query = query.where(MenuItem.veg_type.in_(("veg", "egg")))
     if city:
         query = query.where(func.lower(Restaurant.city) == city.strip().lower())
     if restaurant_id:
@@ -299,15 +324,29 @@ def menu(
         query = query.where(MenuItem.prep_minutes <= max_prep_minutes)
     if spice_min is not None:
         query = query.where(MenuItem.spice_level >= spice_min)
-    excluded = {part.strip().lower().replace(" ", "_") for part in (allergens_exclude or "").split(",") if part.strip()}
-    for allergen in excluded:
-        escaped = allergen.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        query = query.where(~MenuItem.allergens.ilike(f"%{escaped}%", escape="\\"))
     ordered_query = query.order_by(MenuItem.category, MenuItem.name, MenuItem.id)
+    items = list(db.scalars(ordered_query))
+    excluded = {
+        canonical_allergen(part)
+        for part in (allergens_exclude or "").split(",")
+        if part.strip()
+    }
+    diets = [candidate for candidate in (diet, "jain" if jain else None, "veg" if vegetarian else None) if candidate]
+    items = [
+        item
+        for item in items
+        if (not open_only or restaurant_is_open_now(item.restaurant))
+        and all(diet_compatibility_error(candidate, item) is None for candidate in diets)
+        and allergen_compatibility_error(list(excluded), item) is None
+        and (
+            max_delivery_minutes is None
+            or estimated_delivery_minutes(item, delivery_lat, delivery_lng) <= max_delivery_minutes
+        )
+    ]
     if dedupe_variants:
         seen_names: set[str] = set()
         distinct_items = []
-        for item in db.scalars(ordered_query):
+        for item in items:
             base_name = re.sub(
                 r"\s*\((Combo|Large|Regular|Special)\)\s*$",
                 "",
@@ -319,21 +358,22 @@ def menu(
                 distinct_items.append(item)
         items = distinct_items[offset:offset + limit]
     else:
-        items = list(db.scalars(ordered_query.limit(limit).offset(offset)))
+        items = items[offset:offset + limit]
     return [menu_output(item) for item in items]
 
 
 @app.get("/api/menu/categories", response_model=list[str])
 def categories(db: Session = Depends(get_db)):
-    return list(
-        db.scalars(
-            select(MenuItem.category)
-            .join(MenuItem.restaurant)
-            .where(MenuItem.available.is_(True), Restaurant.is_open.is_(True))
-            .distinct()
-            .order_by(MenuItem.category)
-        )
+    rows = db.execute(
+        select(MenuItem.category, Restaurant)
+        .join(MenuItem.restaurant)
+        .where(MenuItem.available.is_(True), Restaurant.is_open.is_(True))
     )
+    return sorted({
+        category
+        for category, restaurant in rows
+        if restaurant_is_open_now(restaurant)
+    })
 
 
 @app.get("/api/restaurants", response_model=list[RestaurantOut])
@@ -346,8 +386,6 @@ def restaurants(
     db: Session = Depends(get_db),
 ):
     query = select(Restaurant)
-    if open_only:
-        query = query.where(Restaurant.is_open.is_(True))
     if city:
         query = query.where(func.lower(Restaurant.city) == city.strip().lower())
     if cuisine:
@@ -357,7 +395,8 @@ def restaurants(
     if q:
         term = f"%{q.strip()}%"
         query = query.where(or_(Restaurant.name.ilike(term), Restaurant.cuisine.ilike(term)))
-    return list(db.scalars(query.order_by(Restaurant.city, Restaurant.name)))
+    found = list(db.scalars(query.order_by(Restaurant.city, Restaurant.name)))
+    return [restaurant for restaurant in found if not open_only or restaurant_is_open_now(restaurant)]
 
 
 @app.get("/api/restaurants/{restaurant_id}", response_model=RestaurantOut)
@@ -373,7 +412,7 @@ def restaurant_menu(restaurant_id: str, db: Session = Depends(get_db)):
     restaurant = db.get(Restaurant, restaurant_id)
     if restaurant is None:
         raise HTTPException(status_code=404, detail="Restaurant not found")
-    if not restaurant.is_open:
+    if not restaurant_is_open_now(restaurant):
         return []
     items = db.scalars(
         select(MenuItem)
@@ -406,19 +445,7 @@ def update_cart_item(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    row = db.scalar(
-        select(CartItem).where(
-            CartItem.user_id == user.id, CartItem.menu_item_id == menu_item_id
-        )
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="Cart item not found")
-    if payload.quantity == 0:
-        db.delete(row)
-    else:
-        row.quantity = payload.quantity
-    db.commit()
-    return cart_payload(db, user.id)
+    return update_cart_item_service(db, user, menu_item_id, payload.quantity)
 
 
 @app.delete("/api/cart/items/{menu_item_id}", response_model=CartOut)
@@ -427,15 +454,7 @@ def delete_cart_item(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    row = db.scalar(
-        select(CartItem).where(
-            CartItem.user_id == user.id, CartItem.menu_item_id == menu_item_id
-        )
-    )
-    if row:
-        db.delete(row)
-        db.commit()
-    return cart_payload(db, user.id)
+    return remove_cart_item(db, user.id, menu_item_id)
 
 
 @app.post("/api/orders", response_model=OrderOut, status_code=201)
@@ -550,12 +569,106 @@ def _assistant_chat_response(
         return ChatResponse(reply=blocked)
     text = payload.message.strip()
     lowered = text.lower()
+    profile = payload.profile or CustomerProfile()
+    if user.city and not profile.city:
+        profile.city = user.city
+    profile.diet = combine_diet_preferences(user.diet, profile.diet)
+    if user.budget is not None:
+        profile.budget = min(
+            amount for amount in (user.budget, profile.budget) if amount is not None
+        )
+    profile.allergens = sorted({
+        canonical_allergen(item)
+        for item in [
+            *(user.allergens or "").split(","),
+            *(profile.allergens or []),
+        ]
+        if item.strip()
+    })
+
+    previous_suggestions = next(
+        (
+            turn.suggested_item_ids
+            for turn in reversed(payload.conversation)
+            if turn.role == "assistant" and turn.suggested_item_ids
+        ),
+        [],
+    )
+    if re.fullmatch(r"(?:make it|make that|change it to)\s+(?:two|2)[.!? ]*", lowered):
+        previous_items = list(
+            db.scalars(
+                select(MenuItem)
+                .options(joinedload(MenuItem.restaurant))
+                .where(MenuItem.id.in_(previous_suggestions), MenuItem.available.is_(True))
+            )
+        ) if previous_suggestions else []
+        previous_items = [
+            item
+            for item in previous_items
+            if restaurant_is_open_now(item.restaurant)
+            and allergen_compatibility_error(profile.allergens, item) is None
+            and diet_compatibility_error(profile.diet, item) is None
+        ]
+        if len(previous_items) != 1:
+            return ChatResponse(reply="Which dish would you like me to make two of?")
+        item = previous_items[0]
+        suggestion = menu_output(item)
+        return ChatResponse(
+            reply=f"Got it—add two {item.name} to your bag, then I’ll show you the full checkout preview.",
+            suggested_item_ids=[item.id],
+            suggestions=[suggestion],
+            suggested_quantity=2,
+        )
+
+    replacement_item = None
+    if re.search(r"\b(?:swap|replace)\b", lowered) and re.search(r"\b(?:less spicy|milder|not as spicy)\b", lowered):
+        named_term = next(
+            (term for term in ("paneer", "chicken", "biryani", "dosa", "curry") if term in lowered),
+            None,
+        )
+        cart_items = list(
+            db.scalars(
+                select(MenuItem)
+                .join(CartItem, CartItem.menu_item_id == MenuItem.id)
+                .options(joinedload(MenuItem.restaurant))
+                .where(CartItem.user_id == user.id, MenuItem.available.is_(True))
+            )
+        )
+        candidates_to_replace = [
+            item for item in cart_items
+            if named_term is None or named_term in item.name.lower()
+        ]
+        if not candidates_to_replace:
+            candidates_to_replace = list(
+                db.scalars(
+                    select(MenuItem)
+                    .options(joinedload(MenuItem.restaurant))
+                    .where(MenuItem.id.in_(previous_suggestions), MenuItem.available.is_(True))
+                )
+            ) if previous_suggestions else []
+            if named_term:
+                candidates_to_replace = [
+                    item for item in candidates_to_replace if named_term in item.name.lower()
+                ]
+        candidates_to_replace = list({item.id: item for item in candidates_to_replace}.values())
+        if len(candidates_to_replace) != 1:
+            return ChatResponse(reply="Which item should I swap for something less spicy?")
+        replacement_item = candidates_to_replace[0]
+        if replacement_item.spice_level <= 1:
+            return ChatResponse(reply=f"{replacement_item.name} is already at the mildest spice level. Would you like a different kind of swap?")
+
     if re.fullmatch(
-        r"(?:something nice|surprise me|what should i eat|i'm hungry|im hungry|make it (?:two|2))[.!? ]*",
+        r"(?:something nice|surprise me|what should i eat|i'm hungry|im hungry)[.!? ]*",
         lowered,
     ):
+        return ChatResponse(reply="What cuisine or dish sounds good right now?")
+    if (
+        not profile.diet
+        and not re.search(r"\b(?:vegetarian|veggie|veg|jain|eggetarian|eggitarian|non[- ]?veg)\b", lowered)
+        and re.search(r"\b(?:order|food|dish|lunch|dinner|biryani|curry|recommend|suggest|eat|craving)\b", lowered)
+    ):
         return ChatResponse(
-            reply="I'd love to help! Which city are you ordering in, and what cuisine or flavor sounds good?"
+            reply="Which dietary preference should I follow: veg, Jain, eggetarian, or non-veg?"
         )
 
     query = (
@@ -564,15 +677,6 @@ def _assistant_chat_response(
         .options(joinedload(MenuItem.restaurant))
         .where(MenuItem.available.is_(True), Restaurant.is_open.is_(True))
     )
-    profile = payload.profile or CustomerProfile()
-    if user.city and not profile.city:
-        profile.city = user.city
-    if user.diet and not profile.diet:
-        profile.diet = user.diet
-    if user.budget and not profile.budget:
-        profile.budget = user.budget
-    if user.allergens and not profile.allergens:
-        profile.allergens = [item for item in user.allergens.split(",") if item]
     city = profile.city.strip() if profile and profile.city else None
     if city is None:
         city = next(
@@ -593,6 +697,12 @@ def _assistant_chat_response(
         query = query.where(func.lower(Restaurant.city) == city.lower())
     if profile and profile.restaurant_id:
         query = query.where(MenuItem.restaurant_id == profile.restaurant_id)
+    if replacement_item:
+        query = query.where(
+            MenuItem.restaurant_id == replacement_item.restaurant_id,
+            MenuItem.spice_level < replacement_item.spice_level,
+            MenuItem.id != replacement_item.id,
+        )
     delivery_lat = profile.delivery_lat if profile else None
     delivery_lng = profile.delivery_lng if profile else None
     if delivery_lat is None or delivery_lng is None:
@@ -607,13 +717,11 @@ def _assistant_chat_response(
 
     diet = profile.diet.lower().strip() if profile and profile.diet else ""
     if "jain" in diet or re.search(r"\bjain\b", lowered):
-        query = query.where(MenuItem.jain_friendly.is_(True))
-    elif diet in {"eggetarian", "eggitarian"}:
-        query = query.where(MenuItem.veg_type.in_(("veg", "egg")))
+        query = query.where(MenuItem.veg_type == "veg", MenuItem.jain_friendly.is_(True))
     elif diet in {"veg", "vegetarian", "vegan"} or re.search(r"\b(?:vegetarian|veggie|veg)\b", lowered):
         query = query.where(MenuItem.veg_type == "veg")
-    elif diet in {"nonveg", "non-veg", "non-vegetarian"} or re.search(r"\bnon[- ]?veg\b", lowered):
-        query = query.where(MenuItem.veg_type != "veg")
+    elif diet in {"eggetarian", "eggitarian"}:
+        query = query.where(MenuItem.veg_type.in_(("veg", "egg")))
 
     allergen_aliases = {
         "peanut": ("peanut", "peanuts", "groundnut", "groundnuts"), "dairy": ("dairy", "milk"),
@@ -622,7 +730,7 @@ def _assistant_chat_response(
         "egg": ("egg",), "soy": ("soy",), "fish": ("fish",),
     }
     excluded = {
-        item.strip().lower().replace(" ", "_")
+        canonical_allergen(item)
         for item in (profile.allergens if profile else [])
     }
     for key, aliases in allergen_aliases.items():
@@ -651,14 +759,16 @@ def _assistant_chat_response(
     prep_match = re.search(r"(?:within|in|arrives? in)\s+(\d{1,3})\s*(?:minutes?|mins?)\b", lowered)
     if prep_match:
         query = query.where(MenuItem.prep_minutes <= int(prep_match.group(1)))
-    if "spicy" in lowered or "hot" in lowered:
+    if ("spicy" in lowered or "hot" in lowered) and replacement_item is None:
         query = query.where(MenuItem.spice_level >= 3)
     if re.search(r"\blight\b", lowered):
         query = query.where(MenuItem.prep_minutes <= 20)
 
     candidates = [
-        item for item in db.scalars(query.order_by(MenuItem.rating.desc(), MenuItem.price, MenuItem.id))
-        if not excluded.intersection(item.allergens.split(","))
+        item
+        for item in db.scalars(query.order_by(MenuItem.rating.desc(), MenuItem.price, MenuItem.id))
+        if restaurant_is_open_now(item.restaurant)
+        and allergen_compatibility_error(list(excluded), item) is None
     ]
     exact_delivery_location = delivery_lat is not None and delivery_lng is not None
     if prep_match and exact_delivery_location:
@@ -685,6 +795,8 @@ def _assistant_chat_response(
             "get", "for", "the", "and", "i'm", "whatever", "recommend",
         }
     }
+    if replacement_item:
+        search_terms.difference_update({"swap", "replace", "less", "spicy", "milder", "paneer", "chicken", "biryani", "dosa", "curry"})
     if search_terms:
         matched = [
             item for item in candidates
@@ -697,7 +809,16 @@ def _assistant_chat_response(
             candidates = matched
 
     quantity_match = re.search(r"\border\s+(\d+)\b", lowered)
-    requested_quantity = int(quantity_match.group(1)) if quantity_match else 1
+    if quantity_match:
+        requested_quantity = int(quantity_match.group(1))
+    elif re.search(r"\bfor\s+(?:two|2)\b", lowered):
+        requested_quantity = 2
+    else:
+        requested_quantity = 1
+    if requested_quantity > 20:
+        return ChatResponse(
+            reply="I can add at most 20 of one dish per cart line. What quantity up to 20 would you like?"
+        )
     scored = sorted(
         candidates,
         key=lambda item: (
@@ -717,6 +838,8 @@ def _assistant_chat_response(
             reply="That larger order may exceed ₹2,000. Please confirm the total before adding anything to your cart.",
             suggested_item_ids=[item["id"] for item in suggestions],
             suggestions=suggestions,
+            suggested_quantity=requested_quantity,
+            replace_menu_item_id=replacement_item.id if replacement_item else None,
         )
     context = "\n".join(
         f"- {item.id}: {item.name}; ₹{item.price:.0f}; {item.restaurant.cuisine} in {item.restaurant.city}; "
@@ -790,6 +913,8 @@ def _assistant_chat_response(
         reply=reply,
         suggested_item_ids=[item.id for item in picks],
         suggestions=[menu_output(item) for item in picks],
+        suggested_quantity=requested_quantity,
+        replace_menu_item_id=replacement_item.id if replacement_item else None,
     )
 
 

@@ -5,7 +5,8 @@ from conftest import register
 
 
 def test_mcp_server_exposes_exact_commerce_tools():
-    tools = {tool.name for tool in mcp_server.mcp._tool_manager.list_tools()}
+    registered = mcp_server.mcp._tool_manager.list_tools()
+    tools = {tool.name for tool in registered}
     assert tools == {
         "search_restaurants",
         "get_menu",
@@ -16,6 +17,8 @@ def test_mcp_server_exposes_exact_commerce_tools():
         "track_order",
         "cancel_order",
     }
+    assert all(tool.output_schema for tool in registered)
+    assert registered[0].parameters["type"] == "object"
 
 
 def test_streamable_http_requires_auth_and_scopes_cart_to_user(client, monkeypatch):
@@ -49,6 +52,7 @@ def test_streamable_http_requires_auth_and_scopes_cart_to_user(client, monkeypat
         "search_restaurants", "get_menu", "add_to_cart", "view_cart",
         "preview_order", "place_order", "track_order", "cancel_order",
     }
+    assert all(tool.get("outputSchema") for tool in response_body["result"]["tools"])
 
     cart_call = {
         "jsonrpc": "2.0",
@@ -93,11 +97,11 @@ def test_streamable_http_requires_auth_and_scopes_cart_to_user(client, monkeypat
     assert cart["subtotal"] == 343.0
     preview = call_tool("preview_order", {"delivery_address": "20 Garden Lane"}, 4)
     placed = call_tool("place_order", {"confirmation_id": preview["confirmation_id"]}, 5)
-    assert placed["status"] == "received"
+    assert placed["status"] == "PLACED"
     tracked = call_tool("track_order", {"order_id": placed["id"]}, 6)
-    assert tracked["status_history"][0]["status"] == "received"
+    assert tracked["status_history"][0]["status"] == "PLACED"
     cancelled = call_tool("cancel_order", {"order_id": placed["id"]}, 7)
-    assert cancelled["status"] == "cancelled"
+    assert cancelled["status"] == "CANCELLED"
 
 
 def test_eval_token_authenticates_to_mcp_and_requires_high_value_reconfirmation(client, monkeypatch):
@@ -105,7 +109,7 @@ def test_eval_token_authenticates_to_mcp_and_requires_high_value_reconfirmation(
         "diet": "eggetarian",
         "allergens": [],
         "city": "Bengaluru",
-        "budget": 500,
+        "budget": 3000,
     })
     assert token_response.status_code == 200
     token = token_response.json()["token"]

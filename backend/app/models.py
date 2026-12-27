@@ -79,7 +79,7 @@ class Order(Base):
     __tablename__ = "orders"
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    status: Mapped[str] = mapped_column(String(30), default="received")
+    status: Mapped[str] = mapped_column(String(30), default="PLACED")
     total: Mapped[float] = mapped_column(Float)
     delivery_address: Mapped[str] = mapped_column(String(300))
     confirmation_id: Mapped[str | None] = mapped_column(

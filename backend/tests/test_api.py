@@ -437,11 +437,44 @@ def test_profile_patch_and_order_lifecycle_history(client):
         f"/api/orders/{order['id']}/cancel", headers=auth(guest_token)
     ).status_code == 404
     advanced = client.post(f"/api/orders/{order['id']}/simulate", headers=auth(token))
-    assert advanced.json()["status"] == "confirmed"
+    assert advanced.json()["status"] == "ACCEPTED"
     cancelled = client.post(f"/api/orders/{order['id']}/cancel", headers=auth(token))
-    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["status"] == "CANCELLED"
     history = client.get(f"/api/orders/{order['id']}", headers=auth(token)).json()["status_history"]
-    assert [entry["status"] for entry in history] == ["received", "confirmed", "cancelled"]
+    assert [entry["status"] for entry in history] == ["PLACED", "ACCEPTED", "CANCELLED"]
+
+
+def test_order_simulator_persists_every_required_lifecycle_transition(client):
+    token = register(client)
+    client.post("/api/cart/items", headers=auth(token), json={
+        "menu_item_id": "D0001", "quantity": 1,
+    })
+    preview = client.post("/api/orders/preview", headers=auth(token), json={
+        "delivery_address": "20 Garden Lane",
+    }).json()
+    order = client.post("/api/orders", headers=auth(token), json={
+        "confirmation_id": preview["confirmation_id"],
+    }).json()
+
+    states = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+    assert order["status"] == states[0]
+    for expected in states[1:]:
+        response = client.post(
+            f"/api/orders/{order['id']}/simulate",
+            headers=auth(token),
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == expected
+
+    assert client.post(
+        f"/api/orders/{order['id']}/simulate",
+        headers=auth(token),
+    ).status_code == 409
+    history = client.get(
+        f"/api/orders/{order['id']}",
+        headers=auth(token),
+    ).json()["status_history"]
+    assert [entry["status"] for entry in history] == states
 
 
 def test_rest_endpoints_cover_oauth_token_and_evaluation(client):

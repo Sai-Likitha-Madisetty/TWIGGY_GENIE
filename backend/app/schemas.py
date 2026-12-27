@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator
 
@@ -229,6 +229,72 @@ class OrderOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class MCPRestaurantOut(BaseModel):
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    rating: float
+    is_open: bool
+
+
+class MCPMenuItemOut(BaseModel):
+    id: str
+    restaurant_id: str
+    name: str
+    price: float
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    prep_minutes: int
+    rating: float
+
+
+class MCPOrderItemOut(BaseModel):
+    name: str
+    quantity: int
+    unit_price: float
+
+
+class MCPOrderHistoryOut(BaseModel):
+    status: str
+    note: str
+    actor: str | None = None
+    created_at: datetime
+
+
+class MCPOrderOut(BaseModel):
+    id: int
+    status: str
+    total: float
+    delivery_address: str
+    created_at: datetime
+    items: list[MCPOrderItemOut]
+    status_history: list[MCPOrderHistoryOut]
+
+
+class MCPOrderStatusOut(BaseModel):
+    id: int
+    status: str
+
+
+class MCPPreviewResult(BaseModel):
+    confirmation_id: str
+    expires_at: datetime
+    delivery_address: str | None = None
+    subtotal: float | None = None
+    requires_reconfirmation: bool | None = None
+    secondary_confirmation_token: str | None = None
+    items: list[CartLineOut] = Field(default_factory=list)
+
+
+class MCPReconfirmationOut(BaseModel):
+    confirmation_id: str
+    secondary_confirmation_token: str
+    expires_at: datetime
+
+
 class CustomerProfile(BaseModel):
     diet: str | None = Field(default=None, max_length=30)
     allergens: list[str] = Field(default_factory=list, max_length=20)
@@ -239,12 +305,24 @@ class CustomerProfile(BaseModel):
     delivery_lng: float | None = Field(default=None, ge=-180, le=180)
 
 
+class ConversationTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=2000)
+    suggested_item_ids: list[Annotated[str, Field(min_length=1, max_length=20)]] = Field(
+        default_factory=list,
+        max_length=3,
+    )
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     profile: CustomerProfile | None = None
+    conversation: list[ConversationTurn] = Field(default_factory=list, max_length=12)
 
 
 class ChatResponse(BaseModel):
     reply: str
     suggested_item_ids: list[str] = []
     suggestions: list[MenuItemOut] = []
+    suggested_quantity: int = 1
+    replace_menu_item_id: str | None = None

@@ -20,17 +20,18 @@ from app.models import (
     User,
     utcnow,
 )
+from app.order_validation import assert_cart_compatible, restaurant_is_open_now
 
 CONFIRMATION_TTL = timedelta(minutes=10)
 HIGH_VALUE_ORDER_THRESHOLD = 2000.0
-ORDER_STEPS = ("received", "confirmed", "preparing", "out_for_delivery", "delivered")
+ORDER_STEPS = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED")
 ALLOWED_TRANSITIONS = {
-    "received": {"confirmed", "cancelled"},
-    "confirmed": {"preparing", "cancelled"},
-    "preparing": {"out_for_delivery"},
-    "out_for_delivery": {"delivered"},
-    "delivered": set(),
-    "cancelled": set(),
+    "PLACED": {"ACCEPTED", "CANCELLED"},
+    "ACCEPTED": {"PREPARING", "CANCELLED"},
+    "PREPARING": {"OUT_FOR_DELIVERY"},
+    "OUT_FOR_DELIVERY": {"DELIVERED"},
+    "DELIVERED": set(),
+    "CANCELLED": set(),
 }
 
 
@@ -69,31 +70,90 @@ def _cart_rows(db: Session, user_id: int) -> list[CartItem]:
     )
 
 
-def add_cart_item(db: Session, user: User, menu_item_id: str, quantity: int) -> dict:
+def add_cart_item(
+    db: Session,
+    user: User,
+    menu_item_id: str,
+    quantity: int,
+    replace_menu_item_id: str | None = None,
+) -> dict:
+    if quantity < 1 or quantity > 20:
+        raise HTTPException(status_code=422, detail="quantity must be between 1 and 20")
     item = db.get(MenuItem, menu_item_id)
-    if item is None or not item.available or not item.restaurant.is_open:
+    if item is None or not item.available or not restaurant_is_open_now(item.restaurant):
         raise HTTPException(status_code=404, detail="That menu item is unavailable")
-    other_restaurant = db.scalar(
-        select(CartItem)
-        .join(CartItem.menu_item)
-        .where(CartItem.user_id == user.id, MenuItem.restaurant_id != item.restaurant_id)
+    rows = _cart_rows(db, user.id)
+    replacement = next(
+        (row for row in rows if row.menu_item_id == replace_menu_item_id),
+        None,
+    ) if replace_menu_item_id else None
+    if replace_menu_item_id and replacement is None:
+        raise HTTPException(status_code=404, detail="The cart item to replace was not found")
+    existing = next(
+        (row for row in rows if row.menu_item_id == menu_item_id and row is not replacement),
+        None,
     )
-    if other_restaurant:
+    if replacement and replacement.menu_item.restaurant_id != item.restaurant_id:
+        raise HTTPException(status_code=409, detail="A replacement must be from the same restaurant")
+    planned = [
+        (row.menu_item, row.quantity)
+        for row in rows
+        if row is not replacement and row is not existing
+    ]
+    next_quantity = quantity + (existing.quantity if existing else 0)
+    if next_quantity > 20:
+        raise HTTPException(status_code=422, detail="Cart quantity cannot exceed 20 per item")
+    planned.append((item, next_quantity))
+    if len({planned_item.restaurant_id for planned_item, _ in planned}) > 1:
         raise HTTPException(status_code=409, detail="Please place one restaurant order at a time")
+    assert_cart_compatible(user, planned)
+
+    if replacement:
+        db.delete(replacement)
+    if existing:
+        existing.quantity = next_quantity
+    else:
+        db.add(CartItem(user_id=user.id, menu_item_id=menu_item_id, quantity=next_quantity))
+    db.commit()
+    return cart_payload(db, user.id)
+
+
+def update_cart_item(db: Session, user: User, menu_item_id: str, quantity: int) -> dict:
+    rows = _cart_rows(db, user.id)
+    row = next((item for item in rows if item.menu_item_id == menu_item_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Cart item not found")
+    if quantity == 0:
+        db.delete(row)
+        db.commit()
+        return cart_payload(db, user.id)
+    if quantity < 1 or quantity > 20:
+        raise HTTPException(status_code=422, detail="Cart quantity must be between 1 and 20")
+    if not row.menu_item.available or not restaurant_is_open_now(row.menu_item.restaurant):
+        raise HTTPException(status_code=409, detail="That menu item is unavailable")
+    assert_cart_compatible(
+        user,
+        [
+            (item.menu_item, quantity if item is row else item.quantity)
+            for item in rows
+        ],
+    )
+    row.quantity = quantity
+    db.commit()
+    return cart_payload(db, user.id)
+
+
+def remove_cart_item(db: Session, user_id: int, menu_item_id: str) -> dict:
     row = db.scalar(
         select(CartItem).where(
-            CartItem.user_id == user.id, CartItem.menu_item_id == menu_item_id
+            CartItem.user_id == user_id,
+            CartItem.menu_item_id == menu_item_id,
         )
     )
     if row:
-        if row.quantity + quantity > 20:
-            raise HTTPException(status_code=422, detail="Cart quantity cannot exceed 20 per item")
-        row.quantity += quantity
-    else:
-        row = CartItem(user_id=user.id, menu_item_id=menu_item_id, quantity=quantity)
-        db.add(row)
-    db.commit()
-    return cart_payload(db, user.id)
+        db.delete(row)
+        db.commit()
+    return cart_payload(db, user_id)
 
 
 def cart_fingerprint(user_id: int, rows: list[CartItem], delivery_address: str) -> str:
@@ -115,24 +175,25 @@ def cart_fingerprint(user_id: int, rows: list[CartItem], delivery_address: str) 
     ).hexdigest()
 
 
-def _assert_orderable(rows: list[CartItem]) -> None:
+def _assert_orderable(user: User, rows: list[CartItem]) -> None:
     if not rows:
         raise HTTPException(status_code=400, detail="Your cart is empty")
     unavailable = [
         row.menu_item.name
         for row in rows
-        if not row.menu_item.available or not row.menu_item.restaurant.is_open
+        if not row.menu_item.available or not restaurant_is_open_now(row.menu_item.restaurant)
     ]
     if unavailable:
         raise HTTPException(status_code=409, detail=f"Unavailable items: {', '.join(unavailable)}")
     if len({row.menu_item.restaurant_id for row in rows}) != 1:
         raise HTTPException(status_code=409, detail="An order can contain items from one restaurant only")
+    assert_cart_compatible(user, [(row.menu_item, row.quantity) for row in rows])
 
 
 def preview_order(db: Session, user: User, delivery_address: str) -> dict:
     address = delivery_address.strip()
     rows = _cart_rows(db, user.id)
-    _assert_orderable(rows)
+    _assert_orderable(user, rows)
     cart = cart_payload(db, user.id)
     now = utcnow()
     confirmation = OrderConfirmation(
@@ -181,7 +242,7 @@ def _valid_confirmation(
         raise HTTPException(status_code=410, detail="Order confirmation has expired")
 
     rows = _cart_rows(db, user.id)
-    _assert_orderable(rows)
+    _assert_orderable(user, rows)
     if cart_fingerprint(user.id, rows, confirmation.delivery_address) != confirmation.cart_hash:
         raise HTTPException(status_code=409, detail="Your cart changed; preview the order again")
     return confirmation, rows
@@ -239,7 +300,7 @@ def place_order_from_confirmation(
 
     order = Order(
         user_id=user.id,
-        status="received",
+        status="PLACED",
         total=total,
         delivery_address=confirmation.delivery_address,
         confirmation_id=confirmation.id,
@@ -254,7 +315,7 @@ def place_order_from_confirmation(
         for row in rows
     ]
     order.status_history = [
-        OrderStatusHistory(status="received", note="Order placed", actor=actor)
+        OrderStatusHistory(status="PLACED", note="Order placed", actor=actor)
     ]
     confirmation.consumed_at = utcnow()
     db.add(order)
@@ -324,7 +385,7 @@ def advance_order(db: Session, user: User, order_id: int) -> Order:
 
 def cancel_order(db: Session, user: User, order_id: int, actor: str = "customer") -> Order:
     return transition_order(
-        db, user, order_id, "cancelled", actor=actor, note="Cancelled by customer"
+        db, user, order_id, "CANCELLED", actor=actor, note="Cancelled by customer"
     )
 
 

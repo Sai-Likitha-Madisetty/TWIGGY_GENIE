@@ -34,12 +34,12 @@ def client():
                 Restaurant(
                     id="R001", name="Chaat Hub 1", city="Bengaluru", cuisine="South Indian",
                     description="South Indian favourites.", lat=13.04, lng=77.61,
-                    rating=4.7, open_hours="10:00-23:00", is_open=True, price_band=2,
+                    rating=4.7, open_hours="00:00-00:00", is_open=True, price_band=2,
                 ),
                 Restaurant(
                     id="R002", name="Closed Kitchen", city="Bengaluru", cuisine="North Indian",
                     description="Closed restaurant.", lat=13.04, lng=77.61,
-                    rating=4.1, open_hours="10:00-23:00", is_open=False, price_band=2,
+                    rating=4.1, open_hours="00:00-00:00", is_open=False, price_band=2,
                 ),
             ])
             db.flush()
