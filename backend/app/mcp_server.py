@@ -4,6 +4,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field
 from sqlalchemy import func, select
 from typing import Literal
@@ -66,6 +67,19 @@ mcp = FastMCP(
         resource_server_url=settings.mcp_resource_url,
         required_scopes=["twiggy"],
         validate_token_resource=False,
+    ),
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[
+            "twiggy-genie-zqet.onrender.com",
+            "twiggy-genie-zqet.onrender.com:*",
+            "localhost:*",
+            "127.0.0.1:*",
+        ],
+        allowed_origins=[
+            "https://twiggy-genie.vercel.app",
+            "http://localhost:3000",
+        ],
     ),
     streamable_http_path="/mcp",
     stateless_http=True,
