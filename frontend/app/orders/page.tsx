@@ -39,8 +39,8 @@ export default function OrdersPage() {
             <ul>{order.items.map((item, index) => <li key={`${item.item_name}-${index}`}>{item.quantity} × {item.item_name}<span>₹{(item.unit_price * item.quantity).toFixed(0)}</span></li>)}</ul>
             <ol className="status-history">{order.status_history.map((event, index) => <li key={`${event.status}-${index}`}><b>{event.status.replaceAll("_", " ")}</b><span>{event.note || event.actor} · {new Date(event.created_at).toLocaleString()}</span></li>)}</ol>
             <div className="order-actions">
-              {["received", "confirmed"].includes(order.status) && <button className="app-secondary-button" onClick={() => void orderAction(order.id, "cancel")}>Cancel order</button>}
-              {["received", "confirmed", "preparing", "out_for_delivery"].includes(order.status) && <button className="app-secondary-button" onClick={() => void orderAction(order.id, "simulate")}>Advance demo status</button>}
+              {["PLACED", "ACCEPTED"].includes(order.status) && <button className="app-secondary-button" onClick={() => void orderAction(order.id, "cancel")}>Cancel order</button>}
+              {["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"].includes(order.status) && <button className="app-secondary-button" onClick={() => void orderAction(order.id, "simulate")}>Advance demo status</button>}
             </div>
           </article>
         ))}

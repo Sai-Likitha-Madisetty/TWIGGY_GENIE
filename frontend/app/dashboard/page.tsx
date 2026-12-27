@@ -4,7 +4,7 @@ import { ArrowRight, Check, Clock3, LoaderCircle, Plus, Send, ShoppingBag, Spark
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AppShell from "../components/AppShell";
 import FoodPhoto from "../components/FoodPhoto";
-import { api, MenuItem, Profile, streamAssistant } from "../lib/api";
+import { api, ConversationTurn, MenuItem, Profile, streamAssistant } from "../lib/api";
 import { callTwiggyTool, TwiggyTool } from "../lib/mcp";
 
 type CartLine = { menu_item_id: string; restaurant_id: string; name: string; price: number; quantity: number; line_total: number };
@@ -12,6 +12,7 @@ type Cart = { items: CartLine[]; subtotal: number };
 type Preview = {
   confirmation_id: string;
   expires_at: string;
+  delivery_address: string;
   subtotal: number;
   requires_reconfirmation: boolean;
   secondary_confirmation_token?: string;
@@ -23,10 +24,13 @@ export default function DashboardPage() {
   const [prompt, setPrompt] = useState("");
   const [reply, setReply] = useState("");
   const [suggestions, setSuggestions] = useState<MenuItem[]>([]);
+  const [suggestedQuantity, setSuggestedQuantity] = useState(1);
+  const [replaceSuggestionId, setReplaceSuggestionId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [cart, setCart] = useState<Cart>({ items: [], subtotal: 0 });
   const [trace, setTrace] = useState<Trace[]>([]);
+  const [conversation, setConversation] = useState<ConversationTurn[]>([]);
   const [address, setAddress] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [orderNotice, setOrderNotice] = useState("");
@@ -78,9 +82,21 @@ export default function DashboardPage() {
         prompt,
         { city: profile.city, diet: profile.diet, allergens: profile.allergens, budget: profile.budget },
         (token) => setReply((current) => current + token),
+        conversation,
       );
       setReply(result.reply);
       setSuggestions(result.suggestions);
+      setSuggestedQuantity(result.suggested_quantity || 1);
+      setReplaceSuggestionId(result.replace_menu_item_id);
+      setConversation((current) => [
+        ...current,
+        { role: "user" as const, content: prompt },
+        {
+          role: "assistant" as const,
+          content: result.reply,
+          suggested_item_ids: result.suggested_item_ids,
+        },
+      ].slice(-12));
       let restaurants = await runTool<{ id: string }[]>("search_restaurants", {
         city: profile.city || "",
         open_only: true,
@@ -111,11 +127,17 @@ export default function DashboardPage() {
     }
   }
 
-  async function addItem(item: MenuItem) {
+  async function addItem(item: MenuItem, quantity = 1, replaceMenuItemId?: string | null) {
     setError("");
     setPreview(null);
     try {
-      await runTool("add_to_cart", { menu_item_id: item.id, quantity: 1 });
+      const replaceInCart = replaceMenuItemId
+        && cart.items.some((line) => line.menu_item_id === replaceMenuItemId);
+      await runTool("add_to_cart", {
+        menu_item_id: item.id,
+        quantity,
+        ...(replaceInCart ? { replace_menu_item_id: replaceMenuItemId } : {}),
+      });
       await refreshCart();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not add that dish.");
@@ -178,9 +200,15 @@ export default function DashboardPage() {
           {error && <p className="app-error" role="alert">{error}</p>}
           {orderNotice && <p className="app-success" role="status">{orderNotice}</p>}
           {busy && !reply && <div className="genie-reply genie-loading" role="status"><span className="eyebrow">GENIE IS CHECKING YOUR REQUEST</span><span className="typing"><i /><i /><i /></span></div>}
+          {conversation.slice(0, -2).map((turn, index) => (
+            <div className="genie-reply" key={`${turn.role}-${index}`}>
+              <p className="eyebrow">{turn.role === "user" ? "YOU ASKED" : "GENIE REPLIED"}</p>
+              <p>{turn.content}</p>
+            </div>
+          ))}
           {reply && <div className="genie-reply" aria-live="polite"><p className="eyebrow">A NOTE FROM YOUR GENIE</p><p>{reply}</p></div>}
           {suggestions.length > 0 && <div className="suggestion-grid">{suggestions.map((item) => (
-            <article key={item.id}><FoodPhoto name={item.name} category={item.category || ""} cuisine={item.cuisine || ""} restaurantId={item.restaurant_id} className="suggestion-photo" /><span>{item.restaurant_name}</span><h3>{item.name}</h3><p>{item.description}</p><div className="suggestion-action"><b>₹{item.price.toFixed(0)}</b><button className="app-secondary-button" onClick={() => void addItem(item)}><Plus size={13} /> Add to bag</button></div></article>
+            <article key={item.id}><FoodPhoto name={item.name} category={item.category || ""} cuisine={item.cuisine || ""} restaurantId={item.restaurant_id} className="suggestion-photo" /><span>{item.restaurant_name}</span><h3>{item.name}</h3><p>{item.description}</p><div className="suggestion-action"><b>₹{item.price.toFixed(0)}</b><button className="app-secondary-button" onClick={() => void addItem(item, suggestedQuantity, replaceSuggestionId)}><Plus size={13} /> {replaceSuggestionId && cart.items.some((line) => line.menu_item_id === replaceSuggestionId) ? "Swap in" : suggestedQuantity > 1 ? `Add ${suggestedQuantity} to bag` : "Add to bag"}</button></div></article>
           ))}</div>}
           <details className="tool-trace">
             <summary><Sparkles size={14} /> Real MCP activity <span>{trace.filter((item) => item.status === "done").length} completed</span></summary>
@@ -195,7 +223,9 @@ export default function DashboardPage() {
             <div className="genie-cart-lines">{cart.items.map((item) => <div className="genie-cart-line" key={item.menu_item_id}><FoodPhoto name={item.name} restaurantId={item.restaurant_id} className="cart-photo" sizes="52px" /><div><b>{item.name}</b><span>{item.quantity} × ₹{item.price.toFixed(0)}</span></div><strong>₹{item.line_total.toFixed(0)}</strong></div>)}</div>
             <div className="genie-cart-total"><span>Subtotal</span><b>₹{cart.subtotal.toFixed(0)}</b></div>
             {!preview ? <form className="genie-checkout-form" onSubmit={previewOrder}><label htmlFor="delivery-address">Delivery address</label><textarea id="delivery-address" value={address} onChange={(event) => setAddress(event.target.value)} required minLength={5} maxLength={300} placeholder="Street, city, and delivery notes" /><button className="button button-dark full-button" disabled={checkoutBusy}>{checkoutBusy ? "Preparing preview…" : "Preview this order"} <ArrowRight size={15} /></button></form> : <div className="genie-confirmation" role="group" aria-label="Order confirmation">
-              <span className="eyebrow">REVIEW BEFORE PLACING</span><p>{preview.items.map((item) => `${item.quantity} × ${item.name}`).join(" · ")}</p><b>Confirmed subtotal ₹{preview.subtotal.toFixed(0)}</b>
+              <span className="eyebrow">REVIEW BEFORE PLACING</span><p>{preview.delivery_address}</p>
+              <div className="preview-lines">{preview.items.map((item) => <div key={item.menu_item_id}><span>{item.quantity} × {item.name} · ₹{item.price.toFixed(0)} each</span><b>₹{item.line_total.toFixed(0)}</b></div>)}</div>
+              <b>Confirmed subtotal ₹{preview.subtotal.toFixed(0)}</b>
               {preview.requires_reconfirmation && <div className="high-value-warning"><strong>Extra confirmation required</strong><span>This is over ₹2,000. Review the amount and confirm a second time.</span></div>}
               <div className="confirmation-actions"><button className="button button-dark" disabled={checkoutBusy} onClick={() => void confirmOrder()}>{preview.requires_reconfirmation && !preview.secondary_confirmation_token ? "Yes, reconfirm total" : "Yes, place order"} <Check size={14} /></button><button className="app-secondary-button" onClick={() => setPreview(null)}>Cancel <X size={13} /></button></div>
               <small>Preview expires {new Date(preview.expires_at).toLocaleTimeString()}.</small>

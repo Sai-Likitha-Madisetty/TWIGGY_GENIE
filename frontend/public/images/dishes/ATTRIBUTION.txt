@@ -1,0 +1,18 @@
+Third-party food photo attribution
+
+chettinad-chicken.jpg
+  "Chicken Chettinad.jpg" by Thamizhpparithi Maari
+  CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+  Source: https://commons.wikimedia.org/wiki/File:Chicken_Chettinad.jpg
+
+lemon-rice.jpg
+  "Chitranna (Lemon Rice) prepared by an indian woman.jpg" by Dahivada
+  GNU Free Documentation License 1.2 or later; license text: GFDL-1.2.txt
+  Source: https://commons.wikimedia.org/wiki/File:Chitranna_(Lemon_Rice)_prepared_by_an_indian_woman.jpg
+
+gulab-jamun.jpg
+  "Gulab Jamun 1.jpg" by Gaurav Dhwaj Khadka
+  CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+  Source: https://commons.wikimedia.org/wiki/File:Gulab_Jamun_1.jpg
+
+The local copies are resized Wikimedia Commons thumbnails.

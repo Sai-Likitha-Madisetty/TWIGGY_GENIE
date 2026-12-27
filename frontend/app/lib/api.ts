@@ -17,12 +17,25 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json();
 }
 
-export type AssistantReply = { reply: string; suggestions: MenuItem[] };
+export type ConversationTurn = {
+  role: "user" | "assistant";
+  content: string;
+  suggested_item_ids?: string[];
+};
+
+export type AssistantReply = {
+  reply: string;
+  suggestions: MenuItem[];
+  suggested_item_ids: string[];
+  suggested_quantity: number;
+  replace_menu_item_id: string | null;
+};
 
 export async function streamAssistant(
   message: string,
   profile: Pick<Profile, "city" | "diet" | "allergens" | "budget">,
   onToken: (token: string) => void,
+  conversation: ConversationTurn[] = [],
 ): Promise<AssistantReply> {
   const token = typeof window === "undefined" ? "" : localStorage.getItem("twiggy_token") || "";
   const response = await fetch(`${API}/api/assistant/chat/stream`, {
@@ -31,7 +44,7 @@ export async function streamAssistant(
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({ message, profile }),
+    body: JSON.stringify({ message, profile, conversation }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));

@@ -4,23 +4,26 @@ import Image from "next/image";
 import { useState } from "react";
 
 const dishPhotos: Array<[RegExp, string]> = [
+  [/chettinad chicken/, "/images/dishes/chettinad-chicken.jpg"],
+  [/lemon rice/, "/images/dishes/lemon-rice.jpg"],
+  [/gulab jamun/, "/images/dishes/gulab-jamun.jpg"],
+  [/chocolate brownie|brownie/, "/images/dishes/desserts.jpg"],
+  [/idli/, "/images/dishes/idli-sambar.jpg"],
+  [/fish fry/, "/images/dishes/fish-fry.jpg"],
+  [/crab masala/, "/images/dishes/crab-masala.jpg"],
+  [/bhel puri|bhelpuri/, "/images/dishes/bhel-puri.jpg"],
+  [/samosa/, "/images/dishes/samosa.jpg"],
+  [/kathi roll|kati roll/, "/images/dishes/kathi-roll.jpg"],
   [/biryani/, "/images/dishes/biryani.jpg"],
   [/fried rice/, "/images/dishes/fried-rice.jpg"],
   [/chilli paneer|paneer chilli/, "/images/dishes/chilli-paneer.jpg"],
-  [/brownie/, "/images/dishes/desserts.jpg"],
   [/fruit custard/, "/images/dishes/fruit-custard.jpg"],
   [/salad|bowl/, "/images/dishes/healthy.jpg"],
   [/khichdi/, "/images/dishes/khichdi.jpg"],
   [/butter chicken|chicken makhani/, "/images/dishes/butter-chicken.jpg"],
   [/chole bhature/, "/images/dishes/chole-bhature.jpg"],
   [/aloo paratha/, "/images/dishes/aloo-paratha.jpg"],
-  [/fish fry/, "/images/dishes/fish-fry.jpg"],
-  [/crab masala/, "/images/dishes/crab-masala.jpg"],
-  [/idli.*sambar|sambar.*idli/, "/images/dishes/idli-sambar.jpg"],
   [/dosa/, "/images/dishes/south-indian.jpg"],
-  [/kathi roll/, "/images/dishes/kathi-roll.jpg"],
-  [/samosa/, "/images/dishes/samosa.jpg"],
-  [/bhel puri/, "/images/dishes/bhel-puri.jpg"],
 ];
 
 const restaurantPhotoPools: Record<string, string[]> = {

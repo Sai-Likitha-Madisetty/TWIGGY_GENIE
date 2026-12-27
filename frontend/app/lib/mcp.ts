@@ -33,10 +33,25 @@ export async function callTwiggyTool<T>(name: TwiggyTool, args: Record<string, u
   if (!response.ok) throw new Error(body.detail || `MCP request failed (${response.status})`);
   if (body.error) throw new Error(body.error.message || "MCP returned an error.");
   const result = body.result;
+  if (result?.isError) {
+    const text = result.content?.find((part: { type: string }) => part.type === "text")?.text;
+    throw new Error(text || `${name} returned an error.`);
+  }
+  let value = result?.structuredContent;
   const text = result?.content?.find((part: { type: string }) => part.type === "text")?.text;
-  if (result?.isError || !text) throw new Error(text || `${name} did not return a result.`);
+  if (value === undefined && text) {
+    try {
+      value = JSON.parse(text);
+    } catch (error) {
+      throw new Error(`${name} returned an invalid response: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+  }
+  if (value === undefined) throw new Error(`${name} did not return a result.`);
+  if (value && typeof value === "object" && !Array.isArray(value) && "result" in value) {
+    value = value.result;
+  }
   try {
-    return JSON.parse(text) as T;
+    return value as T;
   } catch (error) {
     throw new Error(`${name} returned an invalid response: ${error instanceof Error ? error.message : "unknown error"}`);
   }

@@ -399,3 +399,9 @@ html,body{max-width:100%;overflow-x:hidden}
 .auth-page button:focus-visible,.auth-page a:focus-visible{outline:2px solid #ba9561;outline-offset:3px}
 @media(max-width:480px){.auth-page{padding:22px 15px}.auth-page-header{margin-bottom:18px}.auth-card{padding:27px 20px 23px}.auth-card-title{font-size:32px}.auth-field-row{grid-template-columns:minmax(0,1fr);gap:12px}.auth-form{gap:12px}.auth-allergen-list{gap:6px}.auth-field input,.auth-field select{height:44px}}
 @media(prefers-reduced-motion:reduce){.auth-page *{scroll-behavior:auto!important;transition-duration:.01ms!important}}
+
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .hero .button{transition:none}
+  .hero .button:hover{transform:none}
+}
