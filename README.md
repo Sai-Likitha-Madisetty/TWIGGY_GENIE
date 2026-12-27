@@ -1,4 +1,53 @@
 
+<h1 align="center">TWIGGY GENIE</h1>
+
+<h3 align="center">
+  MCP-Powered AI Restaurant Discovery, Personalized Recommendations & Intelligent Commerce Platform
+</h3>
+
+<p align="center">
+  <b>Discover restaurants, explore menus, and order through intelligent AI interactions — powered by secure agent-to-commerce integration.</b>
+</p>
+
+<p align="center">
+  <a href="https://twiggy-genie-navy-one-65.vercel.app">
+    <img src="https://img.shields.io/badge/LIVE%20DEMO-Visit%20Application-16A34A?style=for-the-badge" />
+  </a>
+  <a href="https://twiggy-genie-zqet.onrender.com/docs">
+    <img src="https://img.shields.io/badge/API-Swagger%20Docs-009688?style=for-the-badge&logo=fastapi&logoColor=white" />
+  </a>
+  <a href="https://github.com/Sai-Likitha-Madisetty/TWIGGY_GENIE">
+    <img src="https://img.shields.io/badge/GITHUB-Repository-24292F?style=for-the-badge&logo=github&logoColor=white" />
+  </a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Backend-FastAPI%20%2B%20Python-009688?style=flat-square&logo=fastapi&logoColor=white" />
+  <img src="https://img.shields.io/badge/Frontend-Next.js%20%2B%20React-000000?style=flat-square&logo=next.js&logoColor=white" />
+  <img src="https://img.shields.io/badge/Database-PostgreSQL%20%2F%20SQLite-4169E1?style=flat-square&logo=postgresql&logoColor=white" />
+  <img src="https://img.shields.io/badge/Protocol-MCP%20Streamable%20HTTP-7451C8?style=flat-square" />
+  <img src="https://img.shields.io/badge/Deployment-Vercel-000000?style=flat-square&logo=vercel&logoColor=white" />
+  <img src="https://img.shields.io/badge/Backend%20Hosting-Render-46E3B7?style=flat-square&logo=render&logoColor=black" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Intent%20Evaluation-40%2F40%20Passed-16A34A?style=flat-square" />
+  <img src="https://img.shields.io/badge/Constraint%20Checks-116%2F116%20Passed-16A34A?style=flat-square" />
+  <img src="https://img.shields.io/badge/MCP%20Tools-8%20Implemented-7451C8?style=flat-square" />
+</p>
+
+---
+
+## Overview
+
+**Twiggy Genie** is an MCP-enabled restaurant discovery and ordering platform built for the **India AI Open Round 2 – AI Engineer (Build)** track.
+
+Unlike conventional restaurant discovery applications, Twiggy Genie connects conversational AI interactions with real commerce operations through an authenticated **Model Context Protocol (MCP)** server.
+
+The platform combines personalized restaurant discovery, dietary and allergen-aware recommendations, interactive cart management, and secure order confirmation with an agent-ready backend architecture.
+
+Its core engineering focus is on **secure AI-tool integration, per-user authorization, server-enforced business guardrails, and transaction integrity** — ensuring that conversational convenience never compromises commerce security.
+
 ## Tech Stack
 
 ### Frontend
