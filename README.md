@@ -48,6 +48,78 @@ The platform combines personalized restaurant discovery, dietary and allergen-aw
 
 Its core engineering focus is on **secure AI-tool integration, per-user authorization, server-enforced business guardrails, and transaction integrity** — ensuring that conversational convenience never compromises commerce security.
 
+## Quick Start & Verification
+
+### Run Locally
+
+From the repository root, start the local PostgreSQL service:
+
+```powershell
+docker compose up -d db
+```
+
+In a second PowerShell window, install and start the backend:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Set `JWT_SECRET` in `backend/.env` to a fresh random value, then run:
+
+```powershell
+python -m alembic upgrade head
+python -m app.seed
+uvicorn app.main:app --reload
+```
+
+`app.seed` imports the bundled `dataset/twiggy_genie_v1` dataset when available. In another window, start the frontend:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env.local
+npm install
+npm run dev
+```
+
+The app is then available at `http://localhost:3000`; the API docs are at `http://localhost:8000/docs`. The checked-in `.env.example` files are templates, not production credentials. No shared demo login is configured; create an account in the app or issue a fresh isolated evaluation user:
+
+```powershell
+$testUser = Invoke-RestMethod -Method Post `
+  -Uri http://localhost:8000/api/eval/token `
+  -ContentType application/json `
+  -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$token = $testUser.token
+```
+
+Keep `$token` private. Use it as `Authorization: Bearer <token>` for API and MCP requests. To connect MCP Inspector, run `npx @modelcontextprotocol/inspector`, select **Streamable HTTP**, enter `http://localhost:8000/mcp`, and configure that Authorization header with the token. The server requires authentication and exposes only the eight tools listed below.
+
+### Reproduce Checks
+
+Run these commands from `backend/` (with its virtual environment activated):
+
+```powershell
+python -m pytest -v
+python -m app.evaluate_intents --limit 40
+python -m app.smoke_check --base-url https://twiggy-genie-zqet.onrender.com --web-url https://twiggy-genie-navy-one-65.vercel.app
+```
+
+Run frontend checks from `frontend/`:
+
+```powershell
+npm run lint
+npm run build
+```
+
+### Feature Status & AI Usage
+
+- Implemented: account/profile preferences, user-scoped carts and orders, diet/allergen/budget guardrails, MCP ordering tools, streamed Genie responses, and explicit checkout confirmation.
+- Conversational preference memory beyond the persisted user profile, live order tracking in chat, voice, Hinglish, payments, geocoding, and live traffic routing are not implemented.
+- Evaluation AI usage log: the reported 40-case run used the deterministic local evaluator with the hosted model provider disabled; hosted model calls **0**, estimated hosted-model cost **$0.00**. Latency is local TestClient timing, not a live-service benchmark.
+
 ## Tech Stack
 
 ### Frontend
@@ -338,7 +410,7 @@ Twiggy Genie was validated through automated backend tests, deterministic intent
 | Frontend production build | Passed |
 | Alembic migration check | Passed |
 | Hosted smoke checks | 10 / 10 passed |
-| Additional live checks | 9 / 9 passed |
+| Additional live checks | Passed (auth, isolation, guardrails, lifecycle) |
 | MCP authentication | Verified |
 | Cross-user data isolation | Verified |
 | Missing-confirmation rejection | Verified |
@@ -348,6 +420,6 @@ Twiggy Genie was validated through automated backend tests, deterministic intent
 - The 40 intent cases exercise discovery, cart operations, and order previews.
 - The evaluator does not execute `place_order` because the supplied intents do not contain explicit post-preview confirmation.
 - Checkout rejection, adversarial scenarios, and confirmation security are covered separately by automated tests.
-- The reported 325.13 ms latency is a local in-memory TestClient measurement, not a hosted production latency benchmark.
+- The reported 675.00 ms latency is a local in-memory TestClient measurement, not a hosted production latency benchmark.
 - Hosted LLM calls were disabled during the reported evaluation.
 
