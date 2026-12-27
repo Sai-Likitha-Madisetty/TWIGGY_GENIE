@@ -86,6 +86,22 @@ def test_search_and_vegetarian_filter(client):
     assert client.get("/api/menu", params={"q": "not-a-menu-item"}).json() == []
 
 
+def test_assistant_greetings_return_no_suggestions_or_commerce_side_effects(client):
+    token = register(client)
+    for greeting in ("hi", "hello", "hey", "thanks"):
+        response = client.post("/api/assistant/chat", headers=auth(token), json={
+            "message": greeting,
+        })
+        assert response.status_code == 200
+        result = response.json()
+        assert "twiggy genie" in result["reply"].lower()
+        assert result["suggestions"] == []
+        assert result["suggested_item_ids"] == []
+
+    assert client.get("/api/cart", headers=auth(token)).json()["items"] == []
+    assert client.get("/api/orders", headers=auth(token)).json() == []
+
+
 def test_assistant_applies_diet_allergen_budget_and_time_filters(client):
     token = register(client)
     result = client.post("/api/assistant/chat", headers=auth(token), json={

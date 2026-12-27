@@ -603,6 +603,24 @@ def _assistant_chat_response(
         ]
         if item.strip()
     })
+    if re.fullmatch(
+        r"(?:hi|hello|hey|good morning|good afternoon|good evening|how are you|thanks|thank you|bye)[.!?,]*",
+        lowered,
+    ):
+        saved_preferences = any((
+            profile.diet,
+            profile.city,
+            profile.budget is not None,
+            profile.allergens,
+        ))
+        preference_note = " I'll keep your saved food preferences in mind." if saved_preferences else ""
+        return ChatResponse(
+            reply=(
+                f"Hi! I'm your Twiggy Genie.{preference_note} "
+                "Tell me what you're craving, your budget, or spice level and I'll find safe matches for you."
+            )
+        )
+
     named_restaurants = [
         restaurant
         for restaurant in db.scalars(select(Restaurant))
