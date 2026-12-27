@@ -1,6 +1,9 @@
 import json
 
+from sqlalchemy.dialects import postgresql
+
 import app.mcp_server as mcp_server
+import app.services as services
 from conftest import register
 
 
@@ -12,6 +15,13 @@ def test_mcp_allowed_origins_include_configured_frontends():
 
     assert "https://twiggy-genie-navy-one-65.vercel.app" in origins
     assert "http://localhost:3000" in origins
+
+
+def test_cart_lock_only_targets_cart_rows_on_postgresql():
+    statement = services._cart_rows_statement(user_id=1)
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+
+    assert "FOR UPDATE OF cart_items" in sql
 
 
 def test_mcp_server_exposes_exact_commerce_tools():

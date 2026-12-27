@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.sql import Select
 
 from app.models import (
     CartItem,
@@ -58,16 +59,18 @@ def cart_payload(db: Session, user_id: int) -> dict:
     return {"items": items, "subtotal": round(sum(item["line_total"] for item in items), 2)}
 
 
-def _cart_rows(db: Session, user_id: int) -> list[CartItem]:
-    return list(
-        db.scalars(
-            select(CartItem)
-            .options(joinedload(CartItem.menu_item).joinedload(MenuItem.restaurant))
-            .where(CartItem.user_id == user_id)
-            .order_by(CartItem.id)
-            .with_for_update()
-        )
+def _cart_rows_statement(user_id: int) -> Select[tuple[CartItem]]:
+    return (
+        select(CartItem)
+        .options(joinedload(CartItem.menu_item).joinedload(MenuItem.restaurant))
+        .where(CartItem.user_id == user_id)
+        .order_by(CartItem.id)
+        .with_for_update(of=CartItem)
     )
+
+
+def _cart_rows(db: Session, user_id: int) -> list[CartItem]:
+    return list(db.scalars(_cart_rows_statement(user_id)))
 
 
 def add_cart_item(
