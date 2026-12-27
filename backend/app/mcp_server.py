@@ -39,6 +39,10 @@ from app.services import (
 )
 
 
+def mcp_allowed_origins(frontend_origins: list[str]) -> list[str]:
+    return list(dict.fromkeys([*frontend_origins, "https://twiggy-genie.vercel.app"]))
+
+
 class TwiggyTokenVerifier:
     """Validate the same signed access JWTs used by the REST API."""
 
@@ -76,10 +80,7 @@ mcp = FastMCP(
             "localhost:*",
             "127.0.0.1:*",
         ],
-        allowed_origins=[
-            "https://twiggy-genie.vercel.app",
-            "http://localhost:3000",
-        ],
+        allowed_origins=mcp_allowed_origins(settings.cors_origins),
     ),
     streamable_http_path="/mcp",
     stateless_http=True,

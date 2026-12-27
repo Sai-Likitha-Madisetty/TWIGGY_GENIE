@@ -3,10 +3,16 @@
 import argparse
 import csv
 import json
+from collections.abc import Iterator
 from pathlib import Path
+
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.database import Base, SessionLocal, engine
 from app.models import MenuItem, Restaurant
+
+BATCH_SIZE = 300
 
 
 def _read(path: Path) -> list[dict]:
@@ -33,6 +39,38 @@ def _allergens(value) -> str:
     return ",".join(sorted({str(item).strip().lower() for item in values if str(item).strip()}))
 
 
+def insert_rows(db, model, rows: list[dict], *, update_existing: bool) -> int:
+    if not rows:
+        return 0
+    dialect_name = db.get_bind().dialect.name
+    insert_for_dialect = {
+        "postgresql": postgresql_insert,
+        "sqlite": sqlite_insert,
+    }.get(dialect_name)
+    if insert_for_dialect is None:
+        raise RuntimeError(f"Dataset seeding is not supported for database dialect: {dialect_name}")
+
+    table = model.__table__
+    statement = insert_for_dialect(table).values(rows)
+    if update_existing:
+        statement = statement.on_conflict_do_update(
+            index_elements=[table.c.id],
+            set_={
+                column.name: getattr(statement.excluded, column.name)
+                for column in table.columns
+                if column.name != "id"
+            },
+        )
+    else:
+        statement = statement.on_conflict_do_nothing(index_elements=[table.c.id])
+    return db.execute(statement).rowcount or 0
+
+
+def _batches(rows: list[dict]) -> Iterator[tuple[int, list[dict]]]:
+    for start in range(0, len(rows), BATCH_SIZE):
+        yield start // BATCH_SIZE + 1, rows[start : start + BATCH_SIZE]
+
+
 def import_dataset(dataset_dir: Path) -> tuple[int, int]:
     if dataset_dir.is_file():
         dataset_dir = dataset_dir.parent
@@ -52,62 +90,87 @@ def import_dataset(dataset_dir: Path) -> tuple[int, int]:
     Base.metadata.create_all(bind=engine)
     restaurant_rows = _read(restaurants_path)
     dish_rows = _read(dishes_path)
-    with SessionLocal() as db:
-        for row in restaurant_rows:
-            restaurant_id = str(row["id"]).strip()
-            restaurant = db.get(Restaurant, restaurant_id)
-            if restaurant is None:
-                restaurant = Restaurant(id=restaurant_id, name=str(row["name"])[:160], city=str(row["city"])[:80], cuisine=str(row["cuisine"])[:80])
-                db.add(restaurant)
-            restaurant.name = str(row["name"])[:160]
-            restaurant.city = str(row["city"])[:80]
-            restaurant.cuisine = str(row["cuisine"])[:80]
-            restaurant.description = str(row.get("description", ""))[:5000]
-            restaurant.lat = float(row.get("lat") or 0)
-            restaurant.lng = float(row.get("lng") or 0)
-            restaurant.rating = float(row.get("rating") or 0)
-            restaurant.open_hours = str(row.get("open_hours", ""))[:40]
-            restaurant.is_open = _as_bool(row.get("is_open", True))
-            restaurant.price_band = int(row.get("price_band") or 1)
 
-        db.flush()
-        for row in dish_rows:
-            item_id = str(row["id"]).strip()
-            restaurant_id = str(row["restaurant_id"]).strip()
-            if db.get(Restaurant, restaurant_id) is None:
-                raise ValueError(f"Dish {item_id} references missing restaurant {restaurant_id}")
-            item = db.get(MenuItem, item_id)
-            veg_type = str(row.get("veg_type", "veg")).strip().lower()
-            allergens = _allergens(row.get("allergens"))
-            tags = ["vegetarian"] if veg_type == "veg" else []
-            if _as_bool(row.get("jain_friendly", False)):
-                tags.append("jain")
-            if veg_type == "egg":
-                tags.append("contains egg")
-            if item is None:
-                item = MenuItem(
-                    id=item_id,
-                    restaurant_id=restaurant_id,
-                    name=str(row["name"])[:160],
-                    price=float(row["price"]),
+    restaurant_ids = [str(row["id"]).strip() for row in restaurant_rows]
+    if len(set(restaurant_ids)) != len(restaurant_ids):
+        raise ValueError("Restaurant dataset contains duplicate IDs")
+    item_ids = [str(row["id"]).strip() for row in dish_rows]
+    if len(set(item_ids)) != len(item_ids):
+        raise ValueError("Dish dataset contains duplicate IDs")
+    restaurant_id_set = set(restaurant_ids)
+    missing_restaurants = sorted({
+        str(row["restaurant_id"]).strip()
+        for row in dish_rows
+        if str(row["restaurant_id"]).strip() not in restaurant_id_set
+    })
+    if missing_restaurants:
+        raise ValueError(
+            "Dishes reference restaurants missing from the dataset: "
+            + ", ".join(missing_restaurants[:10])
+        )
+
+    restaurant_values = [
+        {
+            "id": str(row["id"]).strip(),
+            "name": str(row["name"])[:160],
+            "city": str(row["city"])[:80],
+            "cuisine": str(row["cuisine"])[:80],
+            "description": str(row.get("description", ""))[:5000],
+            "lat": float(row.get("lat") or 0),
+            "lng": float(row.get("lng") or 0),
+            "rating": float(row.get("rating") or 0),
+            "open_hours": str(row.get("open_hours", ""))[:40],
+            "is_open": _as_bool(row.get("is_open", True)),
+            "price_band": int(row.get("price_band") or 1),
+        }
+        for row in restaurant_rows
+    ]
+    cuisines = {row["id"]: row["cuisine"] for row in restaurant_values}
+    dish_values = []
+    for row in dish_rows:
+        item_id = str(row["id"]).strip()
+        restaurant_id = str(row["restaurant_id"]).strip()
+        veg_type = str(row.get("veg_type", "veg")).strip().lower()
+        jain_friendly = _as_bool(row.get("jain_friendly", False))
+        spice_level = int(row.get("spice_level") or 1)
+        prep_minutes = int(row.get("prep_minutes") or 20)
+        tags = ["vegetarian"] if veg_type == "veg" else []
+        if jain_friendly:
+            tags.append("jain")
+        if veg_type == "egg":
+            tags.append("contains egg")
+        dish_values.append({
+            "id": item_id,
+            "restaurant_id": restaurant_id,
+            "name": str(row["name"])[:160],
+            "description": f"{cuisines[restaurant_id]} · spice {spice_level}/5 · {prep_minutes} min",
+            "category": cuisines[restaurant_id],
+            "price": float(row["price"]),
+            "image_url": "emoji:🥬" if veg_type == "veg" else "emoji:🍽️",
+            "dietary_tags": ",".join(tags),
+            "available": True,
+            "veg_type": veg_type,
+            "jain_friendly": jain_friendly,
+            "spice_level": spice_level,
+            "allergens": _allergens(row.get("allergens")),
+            "prep_minutes": prep_minutes,
+            "rating": float(row.get("rating") or 0),
+        })
+
+    with SessionLocal() as db:
+        with db.begin():
+            for batch_number, batch in _batches(restaurant_values):
+                insert_rows(db, Restaurant, batch, update_existing=True)
+                print(
+                    f"Restaurants: {min(batch_number * BATCH_SIZE, len(restaurant_values))}"
+                    f"/{len(restaurant_values)} processed"
                 )
-                db.add(item)
-            restaurant = db.get(Restaurant, restaurant_id)
-            item.restaurant_id = restaurant_id
-            item.name = str(row["name"])[:160]
-            item.description = f"{restaurant.cuisine} · spice {int(row.get('spice_level') or 1)}/5 · {int(row.get('prep_minutes') or 20)} min"
-            item.category = restaurant.cuisine
-            item.price = float(row["price"])
-            item.image_url = "emoji:🥬" if veg_type == "veg" else "emoji:🍽️"
-            item.dietary_tags = ",".join(tags)
-            item.available = True
-            item.veg_type = veg_type
-            item.jain_friendly = _as_bool(row.get("jain_friendly", False))
-            item.spice_level = int(row.get("spice_level") or 1)
-            item.allergens = allergens
-            item.prep_minutes = int(row.get("prep_minutes") or 20)
-            item.rating = float(row.get("rating") or 0)
-        db.commit()
+            for batch_number, batch in _batches(dish_values):
+                insert_rows(db, MenuItem, batch, update_existing=True)
+                print(
+                    f"Dishes: {min(batch_number * BATCH_SIZE, len(dish_values))}"
+                    f"/{len(dish_values)} processed"
+                )
     return len(restaurant_rows), len(dish_rows)
 
 

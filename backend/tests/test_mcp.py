@@ -4,6 +4,16 @@ import app.mcp_server as mcp_server
 from conftest import register
 
 
+def test_mcp_allowed_origins_include_configured_frontends():
+    origins = mcp_server.mcp_allowed_origins([
+        "https://twiggy-genie-navy-one-65.vercel.app",
+        "http://localhost:3000",
+    ])
+
+    assert "https://twiggy-genie-navy-one-65.vercel.app" in origins
+    assert "http://localhost:3000" in origins
+
+
 def test_mcp_server_exposes_exact_commerce_tools():
     registered = mcp_server.mcp._tool_manager.list_tools()
     tools = {tool.name for tool in registered}

@@ -31,6 +31,8 @@ Open <http://localhost:3000>. API/OpenAPI docs are at <http://localhost:8000/doc
 
 By default the API uses `sqlite:///./twiggy.db` relative to the backend working directory. To use PostgreSQL, set `DATABASE_URL` in `backend/.env`. `docker compose up -d db` starts the configured local PostgreSQL service.
 
+The seeder imports in 300-row PostgreSQL/SQLite upsert batches, prints progress after each batch, and can be rerun safely. Standard `postgresql://` and legacy `postgres://` `DATABASE_URL` values use the installed psycopg 3 driver; query options such as `?sslmode=require` are preserved for remote Postgres.
+
 ## Dataset
 
 The supplied `dataset/twiggy_genie_v1` package contains 120 restaurants, 3,000 dishes and 40 intent cases. Importing preserves official restaurant (`R…`) and dish (`D…`) IDs. Seed/import is repeatable:
@@ -54,6 +56,29 @@ If the official dataset is not present, `python -m app.seed` provides a compact 
 - This demo does not collect card data, process payments, geocode addresses, or use live traffic data.
 
 More detail: [architecture](ARCHITECTURE.md), [API documentation](API_DOCUMENTATION.md).
+
+### Test access and feature status
+
+There are no shared default test usernames or passwords. Use the registration page for a persistent test login, or mint an isolated profile token for API/MCP checks. From PowerShell, run this against the local API (replace the URL for a deployment):
+
+```powershell
+$testProfile = Invoke-RestMethod -Method Post `
+  -Uri http://localhost:8000/api/eval/token `
+  -ContentType application/json `
+  -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$testProfile.token | Set-Clipboard
+```
+
+The token is a bearer credential; avoid printing or sharing it. `/api/eval/token` creates a fresh isolated user and returns `{"token":"..."}`. Root `.env.example` lists supported variables; copy it to `backend/.env` and set a unique production `JWT_SECRET`.
+
+| Feature | Status |
+|---|---|
+| Authenticated REST and MCP ordering | Implemented; guarded by backend tests |
+| Streamed Genie replies and visible MCP tool trace | Implemented in the dashboard |
+| Profile-aware recommendations and deterministic diet/allergen/budget checks | Implemented |
+| Preview, explicit confirmation, and >₹2,000 re-confirmation | Implemented |
+| Payment processing, geocoding, live traffic ETA | Not implemented |
+| Hosted AI phrasing | Optional; disabled in the reported evaluator run |
 
 ### MCP Inspector and Claude Desktop
 
@@ -117,11 +142,19 @@ The full evaluator was run against all 40 supplied intents on the local in-memor
 | Constraint checks passed | 116 / 116 |
 | Checked constraint violations | 0 |
 | Average MCP tool calls per case | 2.20 |
-| Mean end-to-end latency | 305.68 ms |
+| Mean end-to-end latency | 325.13 ms |
 | Estimated hosted model/API cost | $0.00 |
 | Hosted provider enabled | No |
 
 Latency is one local run, includes an in-memory database plus chat and MCP TestClient calls, and is not a production latency estimate. The evaluator does not measure hosted-model planning or place orders. The 15 adversarial traps are covered by pytest separately.
+
+### AI usage log
+
+| Run date | Provider | Intents | Hosted model calls | Estimated hosted cost | Notes |
+|---|---|---:|---:|---:|---|
+| 2026-12-27 | Disabled | 40 | 0 | $0.00 | Deterministic local chat fallback; MCP commerce tools exercised by the evaluator |
+
+This is the reproducible evaluator's usage record, not a production usage ledger. The application does not currently persist per-user/provider token-usage telemetry.
 
 The landing page downloads no image at runtime. Existing editorial JPEGs are bundled from Unsplash: [biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0), [North Indian](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398), [South Indian](https://images.unsplash.com/photo-1668236543090-82eba5ee5976), [seafood](https://images.unsplash.com/photo-1559737558-2f5a35f4523b), [healthy](https://images.unsplash.com/photo-1512621776951-a57141f2eefd), [desserts](https://images.unsplash.com/photo-1551024506-0bccd828d307), [street food](https://images.unsplash.com/photo-1601050690597-df0568f70950), and the [hero bowl](https://images.unsplash.com/photo-1546069901-ba9599a7e63c). Dish cards use a deterministic name-keyed image resolver and locally bundled photos under `frontend/public/images/dishes/`.
 

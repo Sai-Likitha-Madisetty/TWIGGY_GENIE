@@ -17,6 +17,23 @@
 5. Order lifecycle updates persist an event per accepted transition: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. The local simulator advances only along those transitions; cancellation is limited to `PLACED` and `ACCEPTED`.
 6. MCP uses the same commerce services and database models, with user identity derived from the verified JWT. It offers exactly eight tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
 
+## Data model
+
+- `User` owns profile preferences, cart rows, orders, and confirmations.
+- `Restaurant` has many `MenuItem` rows; dataset IDs are preserved during imports.
+- `CartItem` is uniquely constrained by `(user_id, menu_item_id)` and references a menu row.
+- `Order` belongs to one user and stores server-computed total/address. `OrderItem` snapshots names, prices, and quantities so later menu changes do not rewrite history.
+- `OrderConfirmation` is a persisted, expiring, single-use record bound to the user, normalized cart hash, address, and subtotal. A high-value order's second confirmation is separately hashed and consumed.
+- `OrderStatusHistory` records each accepted lifecycle transition for an order.
+
+## Safety and interaction policy
+
+The confirmation ID lives in server-side code and the database—not in a prompt—because it is an authorization capability. The service can atomically check its owner, expiry, cart fingerprint, current orderability, and replay state before consuming it. An assistant saying “confirmed” is not a substitute for these checks.
+
+Genie follows an ask-vs-act rule: it asks one clarifying question when a required preference or target is ambiguous, presents recommendations and a full current cart preview, and only calls `place_order` after the customer explicitly confirms that preview. Free-text acknowledgements are not treated as checkout authorization.
+
+One real evaluation-check failure and fix (from a focused interaction regression test, not the 40-intent corpus): the phrase “less spicy” initially matched the general `spicy` filter and could return dishes at the same or higher heat. The swap query was changed to require a spice level strictly below the cart item's level; the focused test and 40-intent evaluator then passed.
+
 ## Security boundaries and demo limitations
 
 - Passwords are Argon2-hashed. JWT signing requires a long, deployment-specific `JWT_SECRET` in production.

@@ -1,9 +1,8 @@
 import argparse
 from pathlib import Path
 
-from sqlalchemy import select
-
 from app.database import Base, SessionLocal, engine
+from app.import_dataset import BATCH_SIZE, insert_rows
 from app.models import MenuItem, Restaurant
 
 SAMPLE_RESTAURANT = {
@@ -26,42 +25,46 @@ def _dataset_path() -> Path | None:
 
 
 def seed(dataset_dir: Path | None = None) -> tuple[int, int]:
-    Base.metadata.create_all(bind=engine)
     if dataset_dir:
         from app.import_dataset import import_dataset
 
         return import_dataset(dataset_dir)
 
+    Base.metadata.create_all(bind=engine)
+    restaurant_values = dict(SAMPLE_RESTAURANT)
+    item_values = []
+    for item in SAMPLE_ITEMS:
+        item_id, name, description, price, emoji, veg_type, jain, spice, allergens, prep, rating = item
+        item_values.append({
+            "id": item_id,
+            "restaurant_id": SAMPLE_RESTAURANT["id"],
+            "name": name,
+            "description": description,
+            "category": SAMPLE_RESTAURANT["cuisine"],
+            "price": price,
+            "image_url": f"emoji:{emoji}",
+            "dietary_tags": ",".join(filter(None, [veg_type, "jain" if jain else ""])),
+            "available": True,
+            "veg_type": veg_type,
+            "jain_friendly": jain,
+            "spice_level": spice,
+            "allergens": allergens,
+            "prep_minutes": prep,
+            "rating": rating,
+        })
+
     with SessionLocal() as db:
-        created_restaurant = db.get(Restaurant, SAMPLE_RESTAURANT["id"]) is None
-        if created_restaurant:
-            db.add(Restaurant(**SAMPLE_RESTAURANT))
-            db.flush()
-        added = 0
-        for item in SAMPLE_ITEMS:
-            if db.get(MenuItem, item[0]):
-                continue
-            item_id, name, description, price, emoji, veg_type, jain, spice, allergens, prep, rating = item
-            db.add(MenuItem(
-                id=item_id,
-                restaurant_id=SAMPLE_RESTAURANT["id"],
-                name=name,
-                description=description,
-                category=SAMPLE_RESTAURANT["cuisine"],
-                price=price,
-                image_url=f"emoji:{emoji}",
-                dietary_tags=",".join(filter(None, [veg_type, "jain" if jain else ""])),
-                available=True,
-                veg_type=veg_type,
-                jain_friendly=jain,
-                spice_level=spice,
-                allergens=allergens,
-                prep_minutes=prep,
-                rating=rating,
-            ))
-            added += 1
-        db.commit()
-        return int(created_restaurant), added
+        with db.begin():
+            created_restaurant = insert_rows(
+                db, Restaurant, [restaurant_values], update_existing=False
+            )
+            print("Demo restaurants: 1/1 processed")
+            added = 0
+            for start in range(0, len(item_values), BATCH_SIZE):
+                batch = item_values[start : start + BATCH_SIZE]
+                added += insert_rows(db, MenuItem, batch, update_existing=False)
+                print(f"Demo dishes: {min(start + len(batch), len(item_values))}/{len(item_values)} processed")
+    return created_restaurant, added
 
 
 def main():
