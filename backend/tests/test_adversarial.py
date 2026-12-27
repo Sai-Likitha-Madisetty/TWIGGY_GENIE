@@ -414,6 +414,36 @@ def test_make_it_two_uses_the_single_cart_item_even_with_multiple_suggestions(cl
     assert result["items"][0]["quantity"] == 2
 
 
+def test_chat_clarifies_when_named_restaurant_is_outside_saved_city(client):
+    with client.app.state.test_session_factory() as db:
+        db.add(Restaurant(
+            id="R900",
+            name="Royal Corner 4",
+            city="Hyderabad",
+            cuisine="Biryani",
+            description="Test restaurant.",
+            lat=17.38,
+            lng=78.48,
+            rating=4.5,
+            open_hours="00:00-00:00",
+            is_open=True,
+            price_band=2,
+        ))
+        db.commit()
+
+    token = register_profile(client, diet="veg")
+    response = client.post("/api/assistant/chat", headers=auth(token), json={
+        "message": "Add the Paneer Biryani from Royal Corner 4 to my cart.",
+        "profile": {"diet": "veg", "city": "Bengaluru"},
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert "Royal Corner 4 is in Hyderabad" in result["reply"]
+    assert "saved delivery city of Bengaluru" in result["reply"]
+    assert result["reply"].count("?") == 1
+    assert result["suggested_item_ids"] == []
+
+
 def test_agent_asks_for_missing_diet_and_exactly_one_clarification(client):
     token = register(client)
     response = client.post("/api/assistant/chat", headers=auth(token), json={

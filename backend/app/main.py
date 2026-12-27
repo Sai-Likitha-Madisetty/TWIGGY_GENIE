@@ -585,6 +585,29 @@ def _assistant_chat_response(
         ]
         if item.strip()
     })
+    named_restaurants = [
+        restaurant
+        for restaurant in db.scalars(select(Restaurant))
+        if re.search(
+            rf"(?<!\w){re.escape(restaurant.name.casefold())}(?!\w)",
+            lowered,
+        )
+    ]
+    if len(named_restaurants) > 1:
+        return ChatResponse(reply="Which restaurant should I use?")
+    requested_restaurant = named_restaurants[0] if named_restaurants else None
+    if (
+        requested_restaurant
+        and profile.city
+        and requested_restaurant.city.casefold() != profile.city.casefold()
+    ):
+        return ChatResponse(
+            reply=(
+                f"{requested_restaurant.name} is in {requested_restaurant.city}, "
+                f"not your saved delivery city of {profile.city}. "
+                f"Would you like me to look for that dish in {profile.city} instead?"
+            )
+        )
 
     previous_suggestions = next(
         (
@@ -745,6 +768,8 @@ def _assistant_chat_response(
         query = query.where(func.lower(Restaurant.city) == city.lower())
     if profile and profile.restaurant_id:
         query = query.where(MenuItem.restaurant_id == profile.restaurant_id)
+    if requested_restaurant:
+        query = query.where(MenuItem.restaurant_id == requested_restaurant.id)
     if replacement_item:
         query = query.where(
             MenuItem.restaurant_id == replacement_item.restaurant_id,
