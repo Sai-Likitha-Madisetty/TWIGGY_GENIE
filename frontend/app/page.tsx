@@ -112,6 +112,7 @@ export default function Home() {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
+  const chatInputRef = useRef<HTMLInputElement>(null);
   const [messages, setMessages] = useState<Message[]>([
     { role: "assistant", text: "Hey there! Tell me what you’re craving and I’ll find a feel-good favorite." },
   ]);
@@ -229,6 +230,10 @@ export default function Home() {
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (chatOpen) chatInputRef.current?.focus();
+  }, [chatOpen]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -362,6 +367,11 @@ export default function Home() {
     setNotice("You’ve signed out.");
   }
 
+  function chooseChatStarter(prompt: string) {
+    setChatInput(prompt);
+    chatInputRef.current?.focus();
+  }
+
   return (
     <main>
       <div className="announcement"><Sparkles size={14} /> A little joy, delivered to your door <span>·</span> <b>Fresh from the kitchen</b></div>
@@ -378,8 +388,13 @@ export default function Home() {
         <div className="hero-copy">
           <span className="eyebrow"><span className="eyebrow-dot" /> GOOD FOOD. GOOD MOOD.</span>
           <h1>A little more<br /><em>feel-good</em> in<br />your day.</h1>
-          <p>Order safely from any AI assistant over MCP — diet, allergen &amp; budget guardrails enforced in code.</p>
-          <a className="button button-dark" href="#menu">Find your feel-good <ArrowRight size={17} /></a>
+          <p className="hero-genie-pitch">Order faster with Genie AI — ask by diet, budget, or craving.</p>
+          <div className="hero-actions">
+            <button className="button button-dark" onClick={() => setChatOpen(true)} aria-controls="genie-chat-panel">
+              Ask Genie AI <ArrowRight size={17} />
+            </button>
+            <a className="hero-manual-link" href="#menu">Or browse restaurants manually below</a>
+          </div>
           <div className="hero-note"><div className="avatar-stack"><span><Leaf size={13} /></span><span><Sparkles size={13} /></span><span><Heart size={13} /></span></div><span>Thoughtful picks, backed by <b>real guardrails</b></span></div>
         </div>
         <div className="hero-art">
@@ -461,7 +476,7 @@ export default function Home() {
 
       {orderDone && <div className="modal-backdrop"><section className="modal success-modal"><div className="success-check"><Check size={29} /></div><span className="eyebrow">ORDER PLACED</span><h2>Order #{orderDone}<br/><em>is confirmed.</em></h2><p>Your order has been recorded. Thanks for choosing Twiggy!</p><div className="delivery-time"><Clock3 size={16} /> Status: PLACED</div><button className="button button-dark full-button" onClick={() => setOrderDone(null)}>Lovely, thanks! <ArrowRight size={16} /></button></section></div>}
 
-      {chatOpen && <section className="chat-panel"><header><div className="genie-avatar"><Sparkles size={18} /></div><div><b>Your Twiggy Genie</b><span>Here for the little things</span></div><button onClick={() => setChatOpen(false)} aria-label="Close chat"><X size={18} /></button></header><div className="chat-messages">{messages.map((message, index) => <div key={`${message.role}-${index}`} className={`chat-bubble ${message.role}`}>{message.text}{message.suggestions?.length ? <div className="chat-suggestions">{message.suggestions.map((item) => <button key={item.id} onClick={() => void addItem(item)}><FoodPhoto name={item.name} category={item.category} cuisine={item.cuisine} restaurantId={item.restaurant_id} className="chat-suggestion-photo" sizes="40px" /><span>{item.name}</span><b>₹{item.price.toFixed(0)}</b><Plus size={13} /></button>)}</div> : null}</div>)}{chatBusy && <div className="chat-bubble assistant typing"><span></span><span></span><span></span></div>}</div><form className="chat-form" onSubmit={sendMessage}><input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Ask me anything delicious..." maxLength={2000} /><button aria-label="Send message" disabled={chatBusy}><Send size={17} /></button></form><small>Menu suggestions are just suggestions. You’re always in control.</small></section>}
+      {chatOpen && <section className="chat-panel" id="genie-chat-panel"><header><div className="genie-avatar"><Sparkles size={18} /></div><div><b>Your Twiggy Genie</b><span>Here for the little things</span></div><button onClick={() => setChatOpen(false)} aria-label="Close chat"><X size={18} /></button></header><div className="chat-messages">{messages.map((message, index) => <div key={`${message.role}-${index}`} className={`chat-bubble ${message.role}`}>{message.text}{message.suggestions?.length ? <div className="chat-suggestions">{message.suggestions.map((item) => <button key={item.id} onClick={() => void addItem(item)}><FoodPhoto name={item.name} category={item.category} cuisine={item.cuisine} restaurantId={item.restaurant_id} className="chat-suggestion-photo" sizes="40px" /><span>{item.name}</span><b>₹{item.price.toFixed(0)}</b><Plus size={13} /></button>)}</div> : null}</div>)}{chatBusy && <div className="chat-bubble assistant typing"><span></span><span></span><span></span></div>}</div><div className="starter-chips" role="group" aria-label="Try a starter prompt">{["Veg dinner under ₹400", "Jain-friendly lunch", "Chicken curry under ₹600"].map((starter) => <button className="starter-chip" type="button" key={starter} onClick={() => chooseChatStarter(starter)}>{starter}</button>)}</div><form className="chat-form" onSubmit={sendMessage}><input ref={chatInputRef} value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Ask me anything delicious..." maxLength={2000} /><button aria-label="Send message" disabled={chatBusy}><Send size={17} /></button></form><small>Menu suggestions are just suggestions. You’re always in control.</small></section>}
     </main>
   );
 }

@@ -198,6 +198,13 @@ export default function DashboardPage() {
           <div className="genie-welcome"><span className="genie-avatar"><Sparkles size={18} /></span><div><b>Your Twiggy Genie</b><span>Tell me what would feel good today.</span></div></div>
           <form className="genie-prompt" onSubmit={ask}>
             <label htmlFor="genie-prompt">What are you craving?</label>
+            <div className="starter-chips" role="group" aria-label="Try a starter prompt">
+              {["Veg dinner under ₹400", "Jain-friendly lunch", "Chicken curry under ₹600"].map((starter) => (
+                <button className="starter-chip" type="button" key={starter} onClick={() => setPrompt(starter)}>
+                  {starter}
+                </button>
+              ))}
+            </div>
             <textarea id="genie-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={2000} placeholder="Something vegetarian, spicy, and under ₹400…" />
             <button className="button button-dark" disabled={busy}>{busy ? <><LoaderCircle className="spin" size={15} /> Checking real menus…</> : <>Ask Genie <Send size={15} /></>}</button>
           </form>

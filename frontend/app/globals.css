@@ -35,6 +35,10 @@ h1 em,h2 em{font-weight:500;color:#819977}
 .button-light{background:var(--cream);color:var(--deep)}
 .button-light:hover{background:#fff}
 .button:disabled{opacity:.7;cursor:wait;transform:none}
+.hero-genie-pitch{font-size:14px!important;font-weight:600;color:var(--ink)!important;line-height:1.6!important}
+.hero-actions{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.hero-manual-link{font-size:10px;color:#66776a;text-decoration:underline;text-underline-offset:3px}
+.hero-manual-link:hover{color:var(--deep)}
 .hero-note{display:flex;align-items:center;gap:11px;margin-top:27px;color:#828a80;font-size:10px}
 .hero-note b{color:#526257}
 .avatar-stack{display:flex;padding-left:4px}
@@ -161,6 +165,12 @@ footer .brand{font-size:16px;color:var(--deep)}footer .brand-mark{width:26px;hei
 .chat-bubble{font-size:10px;line-height:1.55;padding:10px 12px;max-width:87%;border-radius:3px}
 .chat-bubble.assistant{background:#f0f3eb;align-self:flex-start;color:#526151}
 .chat-bubble.user{background:#e4ecdc;align-self:flex-end;color:#344a37}
+.starter-chips{display:flex;flex-wrap:wrap;gap:6px}
+.chat-panel>.starter-chips{padding:0 12px 8px}
+.genie-prompt>.starter-chips{padding:0}
+.starter-chip{border:1px solid #dfe5d8;border-radius:20px;background:#f8faf5;color:#50634e;padding:7px 10px;font-size:9px;line-height:1.25;cursor:pointer;transition:border-color .15s,background .15s}
+.starter-chip:hover{border-color:#9daf96;background:#f0f3eb}
+.starter-chip:focus-visible,.hero-actions :focus-visible{outline:2px solid #82967b;outline-offset:3px}
 .chat-suggestions{display:flex;flex-direction:column;gap:5px;margin-top:8px}
 .chat-suggestions button{display:flex;align-items:center;gap:7px;border:1px solid #dfe5d8;background:#fffefa;text-align:left;padding:7px;font-size:8px;color:#50634e;cursor:pointer}
 .chat-suggestions button span{flex:1}.chat-suggestions button b{font-size:8px}.chat-suggestions button:hover{border-color:#9daf96}
@@ -404,4 +414,5 @@ html,body{max-width:100%;overflow-x:hidden}
   html{scroll-behavior:auto}
   .hero .button{transition:none}
   .hero .button:hover{transform:none}
+  .starter-chip{transition:none}
 }
