@@ -595,6 +595,45 @@ def _assistant_chat_response(
         [],
     )
     if re.fullmatch(r"(?:make it|make that|change it to)\s+(?:two|2)[.!? ]*", lowered):
+        cart_lines = list(
+            db.scalars(
+                select(CartItem)
+                .options(
+                    joinedload(CartItem.menu_item).joinedload(MenuItem.restaurant)
+                )
+                .where(CartItem.user_id == user.id)
+            )
+        )
+        if len(cart_lines) > 1:
+            return ChatResponse(reply="Which dish would you like me to make two of?")
+        if cart_lines:
+            cart_line = cart_lines[0]
+            item = cart_line.menu_item
+            if previous_suggestions and item.id not in previous_suggestions:
+                return ChatResponse(reply="Which dish would you like me to make two of?")
+            if (
+                not item.available
+                or not restaurant_is_open_now(item.restaurant)
+                or allergen_compatibility_error(profile.allergens, item) is not None
+                or diet_compatibility_error(profile.diet, item) is not None
+            ):
+                return ChatResponse(
+                    reply="That cart item is no longer available or doesn't match your saved preferences. Which eligible dish should I update?"
+                )
+            if cart_line.quantity == 2:
+                return ChatResponse(reply=f"Your bag already has two {item.name}.")
+            if cart_line.quantity > 2:
+                return ChatResponse(
+                    reply=f"Your bag already has {cart_line.quantity} {item.name}. What quantity would you like instead?"
+                )
+            suggestion = menu_output(item)
+            return ChatResponse(
+                reply=f"Got it—add one more {item.name} to make two, then I’ll show you the full checkout preview.",
+                suggested_item_ids=[item.id],
+                suggestions=[suggestion],
+                suggested_quantity=1,
+            )
+
         previous_items = list(
             db.scalars(
                 select(MenuItem)
@@ -656,6 +695,15 @@ def _assistant_chat_response(
         replacement_item = candidates_to_replace[0]
         if replacement_item.spice_level <= 1:
             return ChatResponse(reply=f"{replacement_item.name} is already at the mildest spice level. Would you like a different kind of swap?")
+
+    replacement_quantity = 1
+    if replacement_item:
+        replacement_quantity = db.scalar(
+            select(CartItem.quantity).where(
+                CartItem.user_id == user.id,
+                CartItem.menu_item_id == replacement_item.id,
+            )
+        ) or 1
 
     if re.fullmatch(
         r"(?:something nice|surprise me|what should i eat|i'm hungry|im hungry)[.!? ]*",
@@ -814,7 +862,7 @@ def _assistant_chat_response(
     elif re.search(r"\bfor\s+(?:two|2)\b", lowered):
         requested_quantity = 2
     else:
-        requested_quantity = 1
+        requested_quantity = replacement_quantity
     if requested_quantity > 20:
         return ChatResponse(
             reply="I can add at most 20 of one dish per cart line. What quantity up to 20 would you like?"

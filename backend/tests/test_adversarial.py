@@ -360,24 +360,58 @@ def test_chat_handles_a_two_item_followup_and_mild_swap_via_mcp(client, monkeypa
     }).json()["reply"].count("?") == 1
 
     assert client.post("/api/cart/items", headers=auth(token), json={
-        "menu_item_id": "D0004", "quantity": 1,
+        "menu_item_id": "D0004", "quantity": 2,
     }).status_code == 200
     swap = client.post("/api/assistant/chat", headers=auth(token), json={
         "message": "swap the paneer for something less spicy",
         "profile": profile,
     }).json()
     assert swap["replace_menu_item_id"] == "D0004", swap
+    assert swap["suggested_quantity"] == 2
     assert swap["suggestions"]
     assert all(item["spice_level"] < 4 for item in swap["suggestions"])
 
     monkeypatch.setattr(mcp_server, "SessionLocal", client.app.state.test_session_factory)
     result, error = mcp_call(client, token, "add_to_cart", {
         "menu_item_id": swap["suggestions"][0]["id"],
-        "quantity": 1,
+        "quantity": swap["suggested_quantity"],
         "replace_menu_item_id": swap["replace_menu_item_id"],
     }, 416)
     assert error is None
     assert all(item["menu_item_id"] != "D0004" for item in result["items"])
+    assert result["items"][0]["quantity"] == 2
+
+
+def test_make_it_two_uses_the_single_cart_item_even_with_multiple_suggestions(client, monkeypatch):
+    add_item(client, item_id="D9004", name="Paneer Tikka", allergens="dairy", spice=4)
+    token = register_profile(client, diet="veg")
+    profile = {"diet": "veg", "city": "Bengaluru"}
+    assert client.post("/api/cart/items", headers=auth(token), json={
+        "menu_item_id": "D9004", "quantity": 1,
+    }).status_code == 200
+
+    response = client.post("/api/assistant/chat", headers=auth(token), json={
+        "message": "make it two",
+        "profile": profile,
+        "conversation": [{
+            "role": "assistant",
+            "content": "Here are three choices.",
+            "suggested_item_ids": ["D9004", "D0001", "D0002"],
+        }],
+    })
+    assert response.status_code == 200
+    followup = response.json()
+    assert followup["suggested_item_ids"] == ["D9004"]
+    assert followup["suggested_quantity"] == 1
+    assert "make two" in followup["reply"].lower()
+
+    monkeypatch.setattr(mcp_server, "SessionLocal", client.app.state.test_session_factory)
+    result, error = mcp_call(client, token, "add_to_cart", {
+        "menu_item_id": "D9004",
+        "quantity": followup["suggested_quantity"],
+    }, 417)
+    assert error is None
+    assert result["items"][0]["quantity"] == 2
 
 
 def test_agent_asks_for_missing_diet_and_exactly_one_clarification(client):
