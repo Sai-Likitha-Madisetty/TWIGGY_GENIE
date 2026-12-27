@@ -65,6 +65,8 @@ Confirmation IDs expire after 10 minutes, are customer-specific and single-use, 
 
 The order simulator persists `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`; customer cancellation is allowed only from `PLACED` or `ACCEPTED`.
 
+REST restaurant and dish responses use summaries derived from structured cuisine, category, spice and preparation fields. Source free-text descriptions are not returned, to prevent untrusted description content from reaching customers or assistant context.
+
 ## MCP Streamable HTTP
 
 Endpoint: `http://localhost:8000/mcp` (configurable with `MCP_RESOURCE_URL`). Authenticate with the same access JWT:
@@ -87,7 +89,7 @@ Exactly eight tools are exposed:
 | `track_order` | Read caller’s order and status history |
 | `cancel_order` | Cancel an eligible caller-owned order |
 
-Tool arguments do not include a user ID. Ownership is derived from the verified JWT. All eight tools publish typed input and output schemas. Discovery filters include diet, allergens, price, restaurant rating, minimum spice and (when coordinates are supplied) approximate prep-plus-travel ETA. Descriptions are omitted from MCP output so untrusted descriptions are not presented as tool instructions. `place_order` requires a prior preview and never performs a one-call unreviewed checkout.
+Tool arguments do not include a user ID. Ownership is derived from the verified JWT. All eight tools publish typed input and output schemas. Discovery filters include diet, allergens, price, restaurant rating, minimum spice and (when coordinates are supplied) approximate prep-plus-travel ETA. Source descriptions are omitted from MCP output and assistant context. `place_order` requires a prior preview and never performs a one-call unreviewed checkout.
 
 ## Live smoke check
 

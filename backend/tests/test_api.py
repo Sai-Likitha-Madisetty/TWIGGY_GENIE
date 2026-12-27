@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from conftest import register
-from app import services
+from app import main, services
 from app.models import MenuItem
 
 
@@ -410,6 +410,23 @@ def test_assistant_stream_sends_sse_tokens_with_deterministic_fallback(client, m
     assert "event: token" in body
     assert "event: done" in body
     assert "Mysore Masala Dosa" in body
+
+
+def test_assistant_stream_hides_internal_exception_details(client, monkeypatch):
+    token = register(client)
+
+    def fail_with_internal_details(*args, **kwargs):
+        raise RuntimeError("SQL failure at C:\\srv\\app.py DATABASE_URL")
+
+    monkeypatch.setattr(main, "_assistant_chat_response", fail_with_internal_details)
+    response = client.post("/api/assistant/chat/stream", headers=auth(token), json={
+        "message": "recommend something vegetarian",
+    })
+    assert response.status_code == 200
+    assert "Assistant response could not be completed." in response.text
+    assert "SQL failure" not in response.text
+    assert "C:\\srv\\app.py" not in response.text
+    assert "DATABASE_URL" not in response.text
 
 
 def test_profile_patch_and_order_lifecycle_history(client):

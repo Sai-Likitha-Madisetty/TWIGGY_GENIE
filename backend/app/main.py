@@ -100,7 +100,7 @@ def menu_output(item: MenuItem) -> dict:
         "cuisine": restaurant.cuisine,
         "restaurant_rating": restaurant.rating,
         "name": item.name,
-        "description": item.description,
+        "description": f"{item.category} · spice {item.spice_level}/5 · {item.prep_minutes} min",
         "category": item.category,
         "price": item.price,
         "image_url": item.image_url,
@@ -112,6 +112,20 @@ def menu_output(item: MenuItem) -> dict:
         "prep_minutes": item.prep_minutes,
         "rating": item.rating,
         "available": item.available and restaurant_is_open_now(restaurant),
+    }
+
+
+def restaurant_output(restaurant: Restaurant) -> dict:
+    return {
+        "id": restaurant.id,
+        "name": restaurant.name,
+        "city": restaurant.city,
+        "cuisine": restaurant.cuisine,
+        "description": f"{restaurant.cuisine} kitchen in {restaurant.city}.",
+        "rating": restaurant.rating,
+        "open_hours": restaurant.open_hours,
+        "is_open": restaurant.is_open,
+        "price_band": restaurant.price_band,
     }
 
 
@@ -396,7 +410,11 @@ def restaurants(
         term = f"%{q.strip()}%"
         query = query.where(or_(Restaurant.name.ilike(term), Restaurant.cuisine.ilike(term)))
     found = list(db.scalars(query.order_by(Restaurant.city, Restaurant.name)))
-    return [restaurant for restaurant in found if not open_only or restaurant_is_open_now(restaurant)]
+    return [
+        restaurant_output(restaurant)
+        for restaurant in found
+        if not open_only or restaurant_is_open_now(restaurant)
+    ]
 
 
 @app.get("/api/restaurants/{restaurant_id}", response_model=RestaurantOut)
@@ -404,7 +422,7 @@ def get_restaurant(restaurant_id: str, db: Session = Depends(get_db)):
     restaurant = db.get(Restaurant, restaurant_id)
     if restaurant is None:
         raise HTTPException(status_code=404, detail="Restaurant not found")
-    return restaurant
+    return restaurant_output(restaurant)
 
 
 @app.get("/api/restaurants/{restaurant_id}/menu", response_model=list[MenuItemOut])

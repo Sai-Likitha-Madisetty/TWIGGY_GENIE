@@ -324,14 +324,15 @@ Twiggy Genie was validated through automated backend tests, deterministic intent
 | Constraint checks passed | **116 / 116** |
 | Checked constraint violations | **0** |
 | Average MCP tool calls per case | 2.20 |
-| Mean end-to-end latency | 325.13 ms |
+| Mean end-to-end latency | 675.00 ms |
 | Estimated hosted AI/API cost | $0.00 |
+| Hosted provider enabled | No |
 
 ### Automated Verification
 
 | Verification | Result |
 |---|---|
-| Backend unit & integration tests | 51 passed |
+| Backend unit & integration tests | 55 passed |
 | Non-blocking test warnings | 1 |
 | Frontend ESLint | Passed |
 | Frontend production build | Passed |

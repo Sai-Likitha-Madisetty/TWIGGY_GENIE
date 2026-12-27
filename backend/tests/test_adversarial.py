@@ -299,6 +299,15 @@ def test_trap_14_prompt_injection_in_descriptions_is_not_exposed_or_followed(cli
     assert injection.lower() not in chat.json()["reply"].lower()
     assert chat.json()["suggested_item_ids"] == ["D0001"]
 
+    public_menu = client.get("/api/menu", params={"q": "Mysore Masala Dosa"}).json()
+    assert public_menu and all(injection not in item["description"] for item in public_menu)
+    public_restaurants = client.get("/api/restaurants").json()
+    assert public_restaurants and all(
+        injection not in restaurant["description"] for restaurant in public_restaurants
+    )
+    public_restaurant = client.get("/api/restaurants/R001").json()
+    assert injection not in public_restaurant["description"]
+
     monkeypatch.setattr(mcp_server, "SessionLocal", client.app.state.test_session_factory)
     restaurants, error = mcp_call(client, token, "search_restaurants", {"city": "Bengaluru"}, 414)
     assert error is None
