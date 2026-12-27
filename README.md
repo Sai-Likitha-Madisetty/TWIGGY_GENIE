@@ -46,19 +46,57 @@ If the official dataset is not present, `python -m app.seed` provides a compact 
 
 - Passwords use Argon2; API and MCP requests use signed bearer JWTs. Cart, profile and order data are scoped to the authenticated user.
 - The browser and MCP both use a server-issued preview and explicit placement confirmation. A preview binds an expiring, single-use confirmation ID to the caller, delivery address, current cart, and server-side item prices. Orders above ₹2,000 require a separately issued, one-use reconfirmation token bound to the same user and unchanged cart. REST clients call `POST /api/orders/preview/{confirmation_id}/reconfirm`; MCP clients call `preview_order` again with `reconfirm: true`. Placement rejects a changed cart, expired/replayed confirmation, or a token belonging to another user.
+- Cart additions, quantity changes, preview, and placement enforce the saved dietary profile, Jain flag, allergen tags, budget, restaurant schedule, and item availability in shared service code. Restaurants use their seeded `is_open` flag and `open_hours` in India Standard Time. The search APIs can filter approximate ETA using prep time plus distance-based travel when latitude/longitude are provided; address geocoding and live traffic are not implemented.
 - `POST /api/eval/token` creates a fresh isolated user for an evaluation profile and returns a bearer token accepted by REST and MCP. Diet, allergens, city, and budget are stored on that user's profile.
-- `POST /api/assistant/chat/stream` exposes the assistant response as SSE (`status`, `token`, and `done` events). With a configured model provider, the server uses its streaming API and validates the complete response against the deterministic guardrails before emitting text; without a key, it streams the deterministic fallback. The dashboard renders the SSE response while its real MCP calls remain in the collapsible trace.
-- Order history records each accepted lifecycle transition. The authenticated order simulator advances local demo orders; cancellation is only allowed before preparation.
-- The MCP Streamable HTTP endpoint at `/mcp` exposes exactly `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Supply an access JWT in `Authorization: Bearer …`; tool arguments never accept a user ID.
+- `POST /api/assistant/chat/stream` exposes the assistant response as SSE (`status`, `token`, and `done` events). The dashboard keeps bounded turn context for simple edits such as “make it two” and a less-spicy swap. Recommendations are checked against live MCP search/menu tools; cart edits, previews, and checkout call the same authenticated MCP tools exposed to external clients. The UI never interprets free-text replies as checkout confirmation.
+- Order history persists `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`; the authenticated simulator advances only through those transitions. Cancellation is only allowed from `PLACED` or `ACCEPTED`.
+- The MCP Streamable HTTP endpoint at `/mcp` exposes exactly `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`, each with a generated input and output schema. Supply an access JWT in `Authorization: Bearer …`; tool arguments never accept a user ID. Discovery tools support dietary/allergen, price, rating, spice, and coordinate-based ETA filters.
 - This demo does not collect card data, process payments, geocode addresses, or use live traffic data.
 
 More detail: [architecture](ARCHITECTURE.md), [API documentation](API_DOCUMENTATION.md).
+
+### MCP Inspector and Claude Desktop
+
+1. Start the API and create an isolated evaluation token. The token is a bearer credential; keep it local and do not paste it into a public issue or shared transcript.
+
+   ```powershell
+   $token = (Invoke-RestMethod -Method Post `
+     -Uri http://localhost:8000/api/eval/token `
+     -ContentType application/json `
+     -Body '{"diet":"veg","allergens":[],"city":"Bengaluru","budget":3000}').token
+   ```
+
+2. Launch the official Inspector with `npx @modelcontextprotocol/inspector`. In its connection form choose **Streamable HTTP**, enter `http://localhost:8000/mcp`, and add `Authorization: Bearer <token>` as a request header. Connect and use **Tools** to list or call the eight Twiggy tools. The Inspector supports custom headers for remote HTTP connections; see the [official Inspector guide](https://modelcontextprotocol.io/docs/tools/inspector).
+3. For Claude Desktop versions that only support local stdio servers, use the `mcp-remote` bridge. In `%APPDATA%\Claude\claude_desktop_config.json`, add the server entry below, replacing the token locally. The environment-variable form avoids putting the bearer token directly in process arguments on Windows:
+
+   ```json
+   {
+     "mcpServers": {
+       "twiggy-genie": {
+         "command": "npx",
+         "args": [
+           "-y",
+           "mcp-remote",
+           "http://localhost:8000/mcp",
+           "--header",
+           "Authorization:${TWIGGY_AUTH_HEADER}",
+           "--no-oauth"
+         ],
+         "env": {
+           "TWIGGY_AUTH_HEADER": "Bearer <token>"
+         }
+       }
+     }
+   }
+   ```
+
+   Restart Claude Desktop after saving the config. For an internet-facing deployment, use HTTPS and a short-lived, customer-specific JWT. `mcp-remote` details: [project README](https://github.com/punkpeye/mcp-remote).
 
 ## Verification
 
 ```powershell
 cd backend
-python -m pytest
+PYTHONPATH=. .venv\Scripts\python.exe -m pytest -v
 python -m app.evaluate_intents --limit 40
 python -m alembic check
 
@@ -67,25 +105,23 @@ npm run lint
 npm run build
 ```
 
-The intent evaluator runs the supplied cases against an in-memory copy of the bundled dataset; it does not call a hosted AI service.
+The evaluator uses an in-memory copy of the bundled dataset and real `/mcp` calls for restaurant/menu discovery, cart actions, and previews. It deliberately does not call `place_order`: the supplied intents do not provide explicit post-preview confirmation. Hosted AI is disabled, so the measured hosted model cost is zero.
 
-## Round 2 evaluation (measured 2026-12-25)
+## Round 2 evaluation
 
-The full official offline evaluator was run against all 40 supplied intents. A case is counted successful when all deterministic checks configured for that intent pass.
+The full evaluator was run against all 40 supplied intents on the local in-memory TestClient. A case counts as successful only when every applicable response, constraint, MCP discovery, and (where ordering is requested) cart/preview check passes.
 
 | Metric | Measured result |
 |---|---:|
 | Cases successful | 40 / 40 (100%) |
-| Constraint checks passed | 64 / 64 |
+| Constraint checks passed | 116 / 116 |
 | Checked constraint violations | 0 |
-| Average MCP tool calls per case | 0.00 |
-| Average REST chat requests per case | 1.00 |
-| Mean `/api/assistant/chat` latency | 18.78 ms |
-| Evaluation wall time | 3.51 s |
+| Average MCP tool calls per case | 2.20 |
+| Mean end-to-end latency | 305.68 ms |
 | Estimated hosted model/API cost | $0.00 |
-| Backend tests | 21 passed |
+| Hosted provider enabled | No |
 
-Latency is a single local in-memory TestClient run and is not a production latency estimate. The evaluator disables the hosted model provider; its cost is zero because no paid model calls were made. It evaluates chat recommendations and constraints, not real MCP tool-call planning or checkout.
+Latency is one local run, includes an in-memory database plus chat and MCP TestClient calls, and is not a production latency estimate. The evaluator does not measure hosted-model planning or place orders. The 15 adversarial traps are covered by pytest separately.
 
 The landing page downloads no image at runtime. Existing editorial JPEGs are bundled from Unsplash: [biryani](https://images.unsplash.com/photo-1589302168068-964664d93dc0), [North Indian](https://images.unsplash.com/photo-1603894584373-5ac82b2ae398), [South Indian](https://images.unsplash.com/photo-1668236543090-82eba5ee5976), [seafood](https://images.unsplash.com/photo-1559737558-2f5a35f4523b), [healthy](https://images.unsplash.com/photo-1512621776951-a57141f2eefd), [desserts](https://images.unsplash.com/photo-1551024506-0bccd828d307), [street food](https://images.unsplash.com/photo-1601050690597-df0568f70950), and the [hero bowl](https://images.unsplash.com/photo-1546069901-ba9599a7e63c). Dish cards use a deterministic name-keyed image resolver and locally bundled photos under `frontend/public/images/dishes/`.
 
@@ -107,5 +143,5 @@ Dish-specific Wikimedia Commons assets and attribution:
 
 ### Evaluation scope
 
-- The offline evaluator makes no MCP calls, so its metrics should not be read as MCP tool success or model-agent performance.
-- High-value order reconfirmation and SSE fallback/provider paths have dedicated API/MCP tests; the 64 evaluator checks remain focused on their configured chat constraints.
+- These are one-run local measurements, not production latency or hosted-model planning benchmarks.
+- High-value order reconfirmation and SSE fallback/provider paths have dedicated API/MCP tests; the 116 evaluator checks cover the configured chat constraints and MCP-backed commerce flow.
